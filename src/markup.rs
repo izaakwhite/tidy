@@ -67,6 +67,26 @@ pub enum StyleKind {
     Attr,
     /// JSX `style={{ ... }}`
     JsxObject,
+    /// MUI `sx={{ ... }}`, translated to CSS (spacing, shorthands, units).
+    Sx,
+}
+
+impl StyleKind {
+    /// How findings name this kind: `inline style` or `sx`.
+    pub fn noun(self) -> &'static str {
+        match self {
+            StyleKind::Sx => "sx",
+            _ => "inline style",
+        }
+    }
+
+    /// How actions name the attribute: `style attribute` or `sx prop`.
+    pub fn attr_noun(self) -> &'static str {
+        match self {
+            StyleKind::Sx => "sx prop",
+            _ => "style attribute",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -78,6 +98,9 @@ pub struct InlineStyle {
     pub kind: StyleKind,
     /// Contains non-literal values; never matched or reported.
     pub dynamic: bool,
+    /// `sx` only: nested selector entries (`&:hover`, `@media ...`) were
+    /// skipped; `decls` holds only the top-level literal declarations.
+    pub nested: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +130,8 @@ static CLASS_RE: LazyLock<Regex> = LazyLock::new(|| {
 static STYLE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?:^|[^\w:@.$-])(style)\s*=\s*(?:"([^"]*)"|'([^']*)'|(\{)\s*\{)"#).unwrap()
 });
+static SX_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:^|[^\w:@.$-])(sx)\s*=\s*(\{)\s*\{").unwrap());
 static STYLE_BLOCK_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)<style\b([^>]*)>(.*?)</style\s*>").unwrap());
 static NUMBER_RE: LazyLock<Regex> =
@@ -125,7 +150,16 @@ const UNITLESS: &[&str] = &[
     "zoom",
 ];
 
+/// Default MUI theme spacing unit, in px (`theme.spacing(1)`).
+pub const DEFAULT_SX_SPACING: f64 = 8.0;
+
+#[cfg(test)]
 pub fn extract(path: &Path, src: String, kind: MarkupKind) -> Markup {
+    extract_with(path, src, kind, DEFAULT_SX_SPACING)
+}
+
+/// [`extract`] with a custom MUI spacing unit (px) for `sx` numbers.
+pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64) -> Markup {
     let lines = LineIndex::new(&src);
     let mut classes = Vec::new();
     for caps in CLASS_RE.captures_iter(&src) {
@@ -171,6 +205,7 @@ pub fn extract(path: &Path, src: String, kind: MarkupKind) -> Markup {
                 decls,
                 kind: StyleKind::JsxObject,
                 dynamic,
+                nested: false,
             });
         } else {
             let value = caps.get(2).or_else(|| caps.get(3)).unwrap();
@@ -183,8 +218,36 @@ pub fn extract(path: &Path, src: String, kind: MarkupKind) -> Markup {
                 decls,
                 kind: StyleKind::Attr,
                 dynamic,
+                nested: false,
             });
         }
+    }
+
+    if matches!(kind, MarkupKind::Jsx | MarkupKind::Script) {
+        for caps in SX_RE.captures_iter(&src) {
+            let attr = caps.get(1).unwrap();
+            let open = caps.get(2).unwrap().start();
+            let Some(close) = match_brace(&src, open) else { continue };
+            let inner = src[open + 1..close].trim();
+            let obj = inner
+                .strip_prefix('{')
+                .and_then(|s| s.strip_suffix('}'))
+                .unwrap_or("");
+            let line = lines.line(attr.start());
+            let (decls, dynamic, nested) = match parse_sx(obj, line, sx_spacing) {
+                Some(sx) => (sx.decls, false, sx.nested),
+                None => (Vec::new(), true, false),
+            };
+            styles.push(InlineStyle {
+                line,
+                span: (attr.start(), close + 1),
+                decls,
+                kind: StyleKind::Sx,
+                dynamic,
+                nested,
+            });
+        }
+        styles.sort_by_key(|s| s.span.0);
     }
 
     let mut blocks = Vec::new();
@@ -353,6 +416,167 @@ pub fn parse_jsx_style(obj: &str, line: usize) -> Option<Vec<Decl>> {
     Some(decls)
 }
 
+/// Result of [`parse_sx`]: the literal top-level declarations of an `sx`
+/// object, and whether nested selector entries were skipped.
+#[derive(Debug, Clone)]
+pub struct Sx {
+    pub decls: Vec<Decl>,
+    pub nested: bool,
+}
+
+/// How a bare number is turned into CSS for an `sx` property.
+#[derive(Clone, Copy, PartialEq)]
+enum SxUnit {
+    /// `n × spacing` px (margin, padding, gap).
+    Spacing,
+    /// `0 < n ≤ 1` → percent, else px (width, height, min/max sizes).
+    Sizing,
+    /// `n × 4px` (`theme.shape.borderRadius`).
+    Radius,
+    /// `npx solid` (MUI border props).
+    Border,
+    Unitless,
+    Px,
+}
+
+/// Expand an MUI `sx` key into CSS properties (camelCase is converted).
+fn sx_props(key: &str) -> Vec<String> {
+    let props: &[&str] = match key {
+        "m" => &["margin"],
+        "mt" => &["margin-top"],
+        "mr" => &["margin-right"],
+        "mb" => &["margin-bottom"],
+        "ml" => &["margin-left"],
+        "mx" | "marginX" => &["margin-left", "margin-right"],
+        "my" | "marginY" => &["margin-top", "margin-bottom"],
+        "p" => &["padding"],
+        "pt" => &["padding-top"],
+        "pr" => &["padding-right"],
+        "pb" => &["padding-bottom"],
+        "pl" => &["padding-left"],
+        "px" | "paddingX" => &["padding-left", "padding-right"],
+        "py" | "paddingY" => &["padding-top", "padding-bottom"],
+        "bgcolor" => &["background-color"],
+        _ => return vec![camel_to_kebab(key)],
+    };
+    props.iter().map(|p| p.to_string()).collect()
+}
+
+fn sx_unit(prop: &str) -> SxUnit {
+    match prop {
+        p if p.starts_with("margin") || p.starts_with("padding") => SxUnit::Spacing,
+        "gap" | "row-gap" | "column-gap" => SxUnit::Spacing,
+        "width" | "height" | "min-width" | "max-width" | "min-height" | "max-height" => SxUnit::Sizing,
+        "border-radius" => SxUnit::Radius,
+        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" => SxUnit::Border,
+        p if UNITLESS.contains(&p) || p.starts_with("--") => SxUnit::Unitless,
+        _ => SxUnit::Px,
+    }
+}
+
+static PALETTE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(primary|secondary|error|warning|info|success|text|background|grey|common|action)\.[\w.]+$")
+        .unwrap()
+});
+
+/// A string value that MUI resolves from the theme, not literal CSS.
+fn sx_theme_string(prop: &str, v: &str) -> bool {
+    let v = v.trim();
+    if PALETTE_RE.is_match(v) {
+        return true;
+    }
+    match prop {
+        "typography" | "box-shadow" => true,
+        p if p.contains("color") || p == "background" || p == "fill" || p == "stroke" => v == "divider",
+        "z-index" => IDENT_RE.is_match(v),
+        "font-weight" => matches!(v, "light" | "regular" | "medium"),
+        "max-width" => matches!(v, "xs" | "sm" | "md" | "lg" | "xl"),
+        _ => false,
+    }
+}
+
+/// Format `n` without a trailing `.0`.
+fn num(n: f64) -> String {
+    let r = (n * 1e4).round() / 1e4;
+    if r.fract() == 0.0 { format!("{}", r as i64) } else { format!("{r}") }
+}
+
+fn sx_number(prop: &str, raw: &str, n: f64, spacing: f64) -> Option<String> {
+    Some(match sx_unit(prop) {
+        // Theme-scaled values: shadows, typography variants.
+        _ if prop == "box-shadow" || prop == "typography" => return None,
+        SxUnit::Unitless => raw.to_string(),
+        _ if n == 0.0 => "0".to_string(),
+        SxUnit::Spacing => format!("{}px", num(n * spacing)),
+        SxUnit::Sizing if n > 0.0 && n <= 1.0 => format!("{}%", num(n * 100.0)),
+        SxUnit::Radius => format!("{}px", num(n * 4.0)),
+        SxUnit::Border => format!("{}px solid", num(n)),
+        SxUnit::Sizing | SxUnit::Px => format!("{}px", num(n)),
+    })
+}
+
+/// A nested selector / at-rule key such as `&:hover`, `& .child`,
+/// `:hover` or `@media (...)`.
+fn is_nested_key(key: &str) -> bool {
+    key.starts_with(['&', ':', '@', '.', '>', '+', '~', '['])
+}
+
+/// Parse the inside of an MUI `sx={{ ... }}` object and translate it to CSS.
+/// Returns `None` if any top-level part is dynamic (theme tokens, callbacks,
+/// responsive objects or arrays, variables, `${}` templates, spreads).
+/// Nested selector entries are skipped and reported via [`Sx::nested`].
+pub fn parse_sx(obj: &str, line: usize, spacing: f64) -> Option<Sx> {
+    let mut decls = Vec::new();
+    let mut nested = false;
+    for entry in css::split_top_level(obj, ',') {
+        let e = entry.trim();
+        if e.is_empty() {
+            continue;
+        }
+        if e.starts_with("...") {
+            return None;
+        }
+        let parts = css::split_top_level(e, ':');
+        if parts.len() != 2 {
+            return None;
+        }
+        let key = parts[0].trim();
+        let raw_val = parts[1].trim();
+        let key = if let Some(k) = unquote(key) {
+            k
+        } else if IDENT_RE.is_match(key) {
+            key
+        } else {
+            return None;
+        };
+        if is_nested_key(key) {
+            nested = true;
+            continue;
+        }
+        let props = if key.contains('-') { vec![key.to_ascii_lowercase()] } else { sx_props(key) };
+        for prop in props {
+            let value = if let Some(s) = unquote(raw_val) {
+                if sx_theme_string(&prop, s) {
+                    return None;
+                }
+                s.to_string()
+            } else if NUMBER_RE.is_match(raw_val) {
+                let n: f64 = raw_val.parse().ok()?;
+                sx_number(&prop, raw_val, n, spacing)?
+            } else {
+                // Responsive objects / arrays, callbacks, variables, booleans.
+                return None;
+            };
+            let value = css::normalize_value(&value);
+            if value.is_empty() {
+                continue;
+            }
+            decls.push(Decl { prop, value, line, span: (0, 0) });
+        }
+    }
+    Some(Sx { decls, nested })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,5 +662,110 @@ mod tests {
         assert_eq!(m.blocks[0].rules[0].line, 4);
         let m = ex(src, MarkupKind::Jsx);
         assert!(m.blocks.is_empty());
+    }
+
+    fn sx(obj: &str) -> Vec<String> {
+        sx_at(obj, DEFAULT_SX_SPACING)
+    }
+
+    fn sx_at(obj: &str, spacing: f64) -> Vec<String> {
+        let s = parse_sx(obj, 1, spacing).unwrap_or_else(|| panic!("dynamic: {obj}"));
+        s.decls.iter().map(|d| format!("{}:{}", d.prop, d.value)).collect()
+    }
+
+    #[test]
+    fn sx_spacing_shorthands() {
+        assert_eq!(sx("p: 2, m: 1"), vec!["padding:16px", "margin:8px"]);
+        assert_eq!(
+            sx("mt: 1, mr: 2, mb: 0.5, ml: -1"),
+            vec!["margin-top:8px", "margin-right:16px", "margin-bottom:4px", "margin-left:-8px"]
+        );
+        assert_eq!(sx("pt: 1, pr: 1, pb: 1, pl: 1").len(), 4);
+        assert_eq!(sx("mx: 2"), vec!["margin-left:16px", "margin-right:16px"]);
+        assert_eq!(sx("my: 'auto'"), vec!["margin-top:auto", "margin-bottom:auto"]);
+        assert_eq!(sx("px: 1, py: 0"), vec!["padding-left:8px", "padding-right:8px", "padding-top:0", "padding-bottom:0"]);
+        assert_eq!(sx("paddingX: 1"), vec!["padding-left:8px", "padding-right:8px"]);
+        assert_eq!(sx("marginTop: 2, padding: '4px 8px'"), vec!["margin-top:16px", "padding:4px 8px"]);
+        assert_eq!(sx("gap: 2, rowGap: 1, columnGap: 3"), vec!["gap:16px", "row-gap:8px", "column-gap:24px"]);
+        assert_eq!(sx("bgcolor: '#FFF'"), vec!["background-color:#fff"]);
+    }
+
+    #[test]
+    fn sx_custom_spacing() {
+        assert_eq!(sx_at("p: 2, gap: 1.5", 4.0), vec!["padding:8px", "gap:6px"]);
+        assert_eq!(sx_at("mx: 1", 10.0), vec!["margin-left:10px", "margin-right:10px"]);
+        // Only spacing keys scale.
+        assert_eq!(sx_at("width: 100, fontSize: 12", 4.0), vec!["width:100px", "font-size:12px"]);
+    }
+
+    #[test]
+    fn sx_units() {
+        assert_eq!(
+            sx("width: 0.5, height: 1, maxWidth: 300, minHeight: 2, minWidth: 0"),
+            vec!["width:50%", "height:100%", "max-width:300px", "min-height:2px", "min-width:0"]
+        );
+        assert_eq!(sx("borderRadius: 2"), vec!["border-radius:8px"]);
+        assert_eq!(sx("border: 1, borderTop: 2"), vec!["border:1px solid", "border-top:2px solid"]);
+        assert_eq!(
+            sx("opacity: 0.5, zIndex: 10, flexGrow: 1, fontWeight: 700, lineHeight: 1.5"),
+            vec!["opacity:0.5", "z-index:10", "flex-grow:1", "font-weight:700", "line-height:1.5"]
+        );
+        assert_eq!(sx("fontSize: 14, top: 3, display: 'flex'"), vec!["font-size:14px", "top:3px", "display:flex"]);
+        assert_eq!(sx("'font-size': '12px'"), vec!["font-size:12px"]);
+    }
+
+    #[test]
+    fn sx_dynamic_is_skipped() {
+        for obj in [
+            "color: 'primary.main'",
+            "bgcolor: 'background.paper', p: 2",
+            "color: 'text.secondary'",
+            "borderColor: 'divider'",
+            "p: { xs: 1, md: 2 }",
+            "m: [1, 2]",
+            "color: (theme) => theme.palette.primary.main",
+            "width: w",
+            "width: `${w}px`",
+            "...base, p: 1",
+            "color: on ? 'red' : 'blue'",
+            "boxShadow: 3",
+            "typography: 'body1'",
+            "zIndex: 'modal'",
+        ] {
+            assert!(parse_sx(obj, 1, 8.0).is_none(), "should be dynamic: {obj}");
+        }
+        // A literal string that only looks like a word is fine.
+        assert_eq!(sx("color: 'red', textAlign: 'center'"), vec!["color:red", "text-align:center"]);
+    }
+
+    #[test]
+    fn sx_nested_entries_are_skipped() {
+        let s = parse_sx("p: 1, '&:hover': { color: 'red' }, '@media (min-width:600px)': { p: 2 }, ':focus': { p: 0 }, '& .child': { m: 1 }", 1, 8.0).unwrap();
+        assert!(s.nested);
+        assert_eq!(s.decls.len(), 1);
+        assert_eq!(s.decls[0].value, "8px");
+        let s = parse_sx("'&:hover': { opacity: 0.8 }", 1, 8.0).unwrap();
+        assert!(s.nested && s.decls.is_empty());
+        assert!(!parse_sx("p: 1", 1, 8.0).unwrap().nested);
+        // A dynamic top-level entry still makes the whole object dynamic.
+        assert!(parse_sx("color: c, '&:hover': { color: 'red' }", 1, 8.0).is_none());
+    }
+
+    #[test]
+    fn sx_extraction() {
+        let src = "<Box\n  sx={{ p: 2, color: '#333' }}>x</Box>\n<Box style={{ color: 'red' }} sx={{ color: 'primary.main' }}/>\n<Box sx={styles.box}/>";
+        let m = ex(src, MarkupKind::Jsx);
+        assert_eq!(m.styles.len(), 3, "sx={{styles.box}} is not captured");
+        let s = &m.styles[0];
+        assert_eq!(s.kind, StyleKind::Sx);
+        assert_eq!(s.line, 2);
+        assert_eq!(&src[s.span.0..s.span.1], "sx={{ p: 2, color: '#333' }}");
+        assert_eq!(s.decls[0].value, "16px");
+        assert_eq!(m.styles[1].kind, StyleKind::JsxObject, "sorted by position");
+        assert!(m.styles[2].dynamic && m.styles[2].kind == StyleKind::Sx);
+        let m = extract_with(Path::new("x"), src.to_string(), MarkupKind::Script, 4.0);
+        assert_eq!(m.styles[0].decls[0].value, "8px");
+        // Not in HTML / Vue templates.
+        assert!(ex("<div sx={{ p: 1 }}></div>", MarkupKind::Html).styles.is_empty());
     }
 }

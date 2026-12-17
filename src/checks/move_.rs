@@ -1,6 +1,6 @@
 //! `move/*`: styling that should live in a stylesheet.
 
-use super::use_::style_loc;
+use super::use_::{Words, style_loc, words};
 use super::{Category, Finding, Location, Severity, decl_compact, decl_text};
 use crate::markup::{InlineStyle, Markup};
 use colored::Colorize;
@@ -9,23 +9,31 @@ use colored::Colorize;
 pub fn inline_finding(m: &Markup, style: &InlineStyle) -> Finding {
     let pairs = || style.decls.iter().map(|d| (d.prop.as_str(), d.value.as_str()));
     let body = decl_text(pairs());
-    let hint = format!("→ move {{ {body} }} into a stylesheet class").green().to_string();
+    let Words { noun, nested, sx, remove, .. } = words(style);
+    let hint = if sx {
+        format!("→ move {{ {body} }} to a shared class")
+    } else {
+        format!("→ move {{ {body} }} into a stylesheet class")
+    }
+    .green()
+    .to_string();
     Finding {
         category: Category::Move,
         sub: "inline",
         severity: Severity::Warning,
         locations: vec![style_loc(m, style, "no matching class")],
-        summary: format!("inline style {} matches no existing class", decl_compact(pairs())),
+        summary: format!("{noun} {} matches no existing class{nested}", decl_compact(pairs())),
         action: format!(
-            "create a class with {{ {body} }} in a stylesheet, add it to {} and remove the style attribute",
+            "create a {}class with {{ {body} }} in a stylesheet, add it to {} and {remove}",
+            if sx { "shared " } else { "" },
             m.kind.class_attr()
         ),
         details: format!(
             "{}\n{}\n{hint}",
             &m.src[style.span.0..style.span.1],
-            "no existing class matches".dimmed(),
+            format!("no existing class matches{nested}").dimmed(),
         ),
-        message: format!("inline style {} matches no existing class", decl_compact(pairs()).bold()),
+        message: format!("{noun} {} matches no existing class{nested}", decl_compact(pairs()).bold()),
         notes: Vec::new(),
         hint,
         related: Vec::new(),

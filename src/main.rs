@@ -150,7 +150,7 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
                 project.styles.insert(path.clone(), src);
             }
             Kind::Markup(mk) => {
-                let m = markup::extract(path, src, mk);
+                let m = markup::extract_with(path, src, mk, cli.sx_spacing);
                 for b in &m.blocks {
                     project.rules.extend(b.rules.iter().cloned());
                 }

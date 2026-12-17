@@ -110,6 +110,10 @@ pub struct Cli {
     #[arg(short = 'k', long = "min-decls", value_name = "N", default_value_t = 2)]
     pub min_decls: usize,
 
+    /// MUI theme spacing unit in px: sx `p: 2` means 2 x PX
+    #[arg(long = "sx-spacing", value_name = "PX", default_value_t = crate::markup::DEFAULT_SX_SPACING, value_parser = parse_sx_spacing)]
+    pub sx_spacing: f64,
+
     /// Glob to exclude (gitignore syntax, repeatable)
     #[arg(short = 'e', long, value_name = "GLOB")]
     pub exclude: Vec<String>,
@@ -166,6 +170,15 @@ fn parse_threshold(s: &str) -> Result<f64, String> {
         Ok(v)
     } else {
         Err("threshold must be between 0 and 1".into())
+    }
+}
+
+fn parse_sx_spacing(s: &str) -> Result<f64, String> {
+    let v: f64 = s.parse().map_err(|_| format!("`{s}` is not a number"))?;
+    if v.is_finite() && v > 0.0 {
+        Ok(v)
+    } else {
+        Err("sx spacing must be a positive number of px".into())
     }
 }
 
@@ -253,5 +266,14 @@ mod tests {
             assert!(help.contains(&format!("{s}, {l}")), "help is missing `{s}, {l}`:\n{help}");
         }
         assert!(help.contains("--update") && !help.contains("--fix "));
+    }
+
+    #[test]
+    fn sx_spacing_flag() {
+        assert_eq!(parse(&[]).sx_spacing, 8.0);
+        assert_eq!(parse(&["--sx-spacing", "4"]).sx_spacing, 4.0);
+        assert_eq!(parse(&["--sx-spacing=10"]).sx_spacing, 10.0);
+        assert!(Cli::try_parse_from(["tidy", "--sx-spacing", "0"]).is_err());
+        assert!(Cli::try_parse_from(["tidy", "--sx-spacing", "x"]).is_err());
     }
 }

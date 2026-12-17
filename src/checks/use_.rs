@@ -126,6 +126,33 @@ pub fn style_loc(m: &Markup, style: &InlineStyle, label: impl Into<String>) -> L
     Location::at(&m.path, style.line, style.span, label)
 }
 
+/// Wording that depends on the style kind: `inline style` / `style attribute`
+/// or `sx` / `sx prop`, plus a note when nested sx selectors were skipped.
+pub struct Words {
+    pub noun: &'static str,
+    pub sattr: &'static str,
+    pub nested: &'static str,
+    pub sx: bool,
+    /// `remove the style attribute`, or for an sx with nested selectors
+    /// `remove those props from the sx prop (keep the nested selectors)`.
+    pub remove: String,
+}
+
+pub fn words(style: &InlineStyle) -> Words {
+    let sattr = style.kind.attr_noun();
+    Words {
+        noun: style.kind.noun(),
+        sattr,
+        nested: if style.nested { " (nested selectors ignored)" } else { "" },
+        sx: style.kind == StyleKind::Sx,
+        remove: if style.nested {
+            format!("remove those props from the {sattr} (keep the nested selectors)")
+        } else {
+            format!("remove the {sattr}")
+        },
+    }
+}
+
 fn style_text(m: &Markup, style: &InlineStyle) -> String {
     m.src[style.span.0..style.span.1].to_string()
 }
@@ -175,38 +202,41 @@ pub fn exact_finding(m: &Markup, style: &InlineStyle, defs: &[&ClassDef]) -> Fin
     let inline = decl_compact(style.decls.iter().map(|d| (d.prop.as_str(), d.value.as_str())));
     let alts: Vec<String> = defs[1..].iter().map(|d| format!(".{}", d.name)).collect();
     let alt_text = if alts.is_empty() { String::new() } else { format!(" (also matches {})", alts.join(", ")) };
+    let Words { noun, sattr, nested, sx, remove } = words(style);
     let (summary, action) = if already {
         (
-            format!("inline style {inline} repeats .{} which the element already has{alt_text}", def.name),
-            "remove the style attribute".to_string(),
+            format!("{noun} {inline} repeats .{} which the element already has{alt_text}{nested}", def.name),
+            remove,
         )
     } else {
         (
-            format!("inline style {inline} equals .{} ({}){alt_text}", def.name, def.location()),
-            if class_attr.is_some() {
-                format!("remove the style attribute, add class \"{}\" to {attr}", def.name)
+            format!("{noun} {inline} equals .{} ({}){alt_text}{nested}", def.name, def.location()),
+            if class_attr.is_some() || style.nested {
+                format!("{remove}, add class \"{}\" to {attr}", def.name)
             } else {
-                format!("replace the style attribute with {attr}=\"{}\"", def.name)
+                format!("replace the {sattr} with {attr}=\"{}\"", def.name)
             },
         )
     };
+    let action = if sx && !already { format!("use .{} instead of sx: {action}", def.name) } else { action };
+    // Never `Some` for sx (or JSX objects): exact_fix only rewrites `style="..."`.
     let fix = exact_fix(m, style, def.name);
     let also = if alts.is_empty() { String::new() } else { format!(" {}", format!("also: {}", alts.join(", ")).dimmed()) };
     let hint = if already {
-        "→ element already has the class: drop the inline style".green().to_string()
+        format!("→ element already has the class: drop the {noun}").green().to_string()
     } else {
-        format!("→ use .{}", def.name).green().to_string()
+        format!("→ use .{}{}", def.name, if sx { " instead of sx" } else { "" }).green().to_string()
     };
     let details = format!(
-        "{}\nidentical to {} {}{also}\n{hint}",
+        "{}\nidentical to {} {}{also}{nested}\n{hint}",
         style_text(m, style).strikethrough(),
         format!(".{}", def.name).bold(),
         format!("({})", def.location()).dimmed(),
     );
     let message = if already {
-        format!("inline style repeats {}, which the element already has{also}", format!(".{}", def.name).bold())
+        format!("{noun} repeats {}, which the element already has{also}{nested}", format!(".{}", def.name).bold())
     } else {
-        format!("inline style is identical to {}{also}", format!(".{}", def.name).bold())
+        format!("{noun} is identical to {}{also}{nested}", format!(".{}", def.name).bold())
     };
     Finding {
         category: Category::Use,
@@ -226,22 +256,24 @@ pub fn exact_finding(m: &Markup, style: &InlineStyle, defs: &[&ClassDef]) -> Fin
 
 pub fn partial_finding(m: &Markup, style: &InlineStyle, mat: &Match) -> Finding {
     let attr = m.kind.class_attr();
+    let Words { noun, nested, sx, remove, .. } = words(style);
+    let (short, keep_in) = if sx { ("sx", "in sx") } else { ("style", "inline") };
     let inline = decl_compact(style.decls.iter().map(|d| (d.prop.as_str(), d.value.as_str())));
     let (summary, action, details) = match mat {
         Match::Superset { def, extra } => (
             format!(
-                "inline style {inline} contains all of .{} ({}) plus {}",
+                "{noun} {inline} contains all of .{} ({}) plus {}{nested}",
                 def.name,
                 def.location(),
                 pairs_text(extra)
             ),
             format!(
-                "add class \"{}\" to {attr} and reduce the style to {{{}}}",
+                "add class \"{}\" to {attr} and reduce the {short} to {{{}}}",
                 def.name,
                 pairs_text(extra)
             ),
             format!(
-                "{}\ncontains every declaration of {} {}\nleftover: {}\n{}",
+                "{}\ncontains every declaration of {} {}{nested}\nleftover: {}\n{}",
                 style_text(m, style),
                 format!(".{}", def.name).bold(),
                 format!("({})", def.location()).dimmed(),
@@ -256,23 +288,23 @@ pub fn partial_finding(m: &Markup, style: &InlineStyle, mat: &Match) -> Finding 
             let extra_t = if extra.is_empty() { "nothing".into() } else { pairs_text(extra) };
             (
                 format!(
-                    "inline style {inline} matches {shared}/{total} declarations of .{} ({}, {pct}% similar); missing {missing_t}; extra {extra_t}",
+                    "{noun} {inline} matches {shared}/{total} declarations of .{} ({}, {pct}% similar); missing {missing_t}; extra {extra_t}{nested}",
                     def.name,
                     def.location()
                 ),
                 if extra.is_empty() {
                     format!(
-                        "remove the style attribute and add class \"{}\" to {attr} (it also sets {missing_t}; check that is wanted)",
+                        "{remove} and add class \"{}\" to {attr} (it also sets {missing_t}; check that is wanted)",
                         def.name
                     )
                 } else {
                     format!(
-                        "add class \"{}\" to {attr}, keep only {{{extra_t}}} inline (the class also sets {missing_t})",
+                        "add class \"{}\" to {attr}, keep only {{{extra_t}}} {keep_in} (the class also sets {missing_t})",
                         def.name
                     )
                 },
                 format!(
-                    "{}\n≈ {} {} — {shared}/{total} shared ({pct}%)\nmissing: {}  extra: {}\n{}",
+                    "{}\n≈ {} {} — {shared}/{total} shared ({pct}%){nested}\nmissing: {}  extra: {}\n{}",
                     style_text(m, style),
                     format!(".{}", def.name).bold(),
                     format!("({})", def.location()).dimmed(),
@@ -303,7 +335,7 @@ pub fn partial_finding(m: &Markup, style: &InlineStyle, mat: &Match) -> Finding 
         action,
         // The class location is shown as a snippet, so drop it from the headline.
         message: format!(
-            "inline style {}",
+            "{noun} {}",
             lines[1].replace(&format!(" {}", format!("({})", def.location()).dimmed()), "")
         ),
         notes: lines[2..lines.len() - 1].iter().map(|s| s.to_string()).collect(),
@@ -366,5 +398,59 @@ mod tests {
         let tsx = "<div style={{ width: `${p}%` }}/><div style={{ color: c }}/>";
         let p = project(&[("g.css", CSS)], &[("c.tsx", tsx)]);
         assert!(run_all(&p).is_empty());
+    }
+
+    const SX_CSS: &str = ".center-text { text-align: center; color: #333 }\n.pad-2 { padding: 16px }\n.right { text-align: right }";
+
+    #[test]
+    fn sx_matches_classes_and_is_never_fixed() {
+        let tsx = "<Box sx={{ textAlign: 'center', color: '#333' }}/>\n\
+<Box sx={{ p: 2 }}/>\n\
+<Box className=\"x\" sx={{ textAlign: 'center', color: '#333', fontWeight: 600 }}/>\n\
+<Box sx={{ mt: 3, opacity: 0.5 }}/>\n\
+<Box sx={{ color: 'primary.main', p: 2 }}/>\n\
+<Box sx={{ p: { xs: 1, md: 2 } }}/>\n\
+<Box sx={{ '&:hover': { color: 'red' } }}/>";
+        let p = project(&[("g.css", SX_CSS)], &[("c.tsx", tsx)]);
+        let f = run_all(&p);
+        assert_eq!(subs(&f), vec!["use/exact", "use/exact", "use/partial", "move/inline"]);
+        assert!(f.iter().all(|x| x.fix.is_none()), "sx is report-only");
+        assert!(f[0].summary.starts_with("sx {text-align:center;color:#333} equals .center-text"), "{}", f[0].summary);
+        assert!(f[0].action.starts_with("use .center-text instead of sx: replace the sx prop with className=\"center-text\""), "{}", f[0].action);
+        assert!(f[0].message.starts_with("sx is identical to"));
+        assert!(f[0].hint.contains("use .center-text instead of sx"));
+        assert!(f[1].summary.contains("{padding:16px} equals .pad-2"));
+        assert!(f[2].summary.starts_with("sx ") && f[2].action.contains("reduce the sx to {font-weight: 600}"));
+        assert!(f[3].summary.starts_with("sx {margin-top:24px;opacity:0.5} matches no existing class"));
+        assert!(f[3].hint.contains("to a shared class") && f[3].action.contains("remove the sx prop"));
+        let (s, e) = f[1].locations[0].span.unwrap();
+        assert_eq!(&tsx[s..e], "sx={{ p: 2 }}");
+        for x in &f {
+            assert!(!x.summary.contains("inline style") && !x.message.contains("inline style"), "{}", x.summary);
+        }
+    }
+
+    #[test]
+    fn sx_nested_selectors_are_noted() {
+        let tsx = "<Box sx={{ textAlign: 'right', '&:hover': { color: 'red' } }}/>\n<Box sx={{ zIndex: 3, ':focus': { p: 1 } }}/>";
+        let p = project(&[("g.css", SX_CSS)], &[("c.tsx", tsx)]);
+        let f = run_all(&p);
+        assert_eq!(subs(&f), vec!["use/exact", "move/inline"]);
+        for x in &f {
+            assert!(x.summary.contains("nested selectors ignored"), "{}", x.summary);
+            assert!(x.message.contains("nested selectors ignored"), "{}", x.message);
+            assert!(x.action.contains("keep the nested selectors"), "{}", x.action);
+        }
+        assert!(f[0].fix.is_none());
+    }
+
+    #[test]
+    fn style_wording_is_unchanged() {
+        let html = r#"<p style="text-align:center; color:#333">a</p>"#;
+        let p = project(&[("g.css", SX_CSS)], &[("i.html", html)]);
+        let f = run_all(&p);
+        assert!(f[0].summary.starts_with("inline style "));
+        assert_eq!(f[0].action, "replace the style attribute with class=\"center-text\"");
+        assert!(!f[0].hint.contains("instead of sx"));
     }
 }

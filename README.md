@@ -119,6 +119,7 @@ Without `-n`, `tidy` reports and applies safe fixes.
 | `-d[=SUBS]` | `--duplicate` | Duplicate checks: `classes`, `selectors`, `blocks`, `props`, `partial` |
 | `-r <0-1>` | `--threshold` | Similarity ratio for partial matches (default `0.75`) |
 | `-k <N>` | `--min-decls` | Minimum declarations for duplicate blocks / partial matches (default `2`) |
+| | `--sx-spacing <PX>` | MUI theme spacing unit for `sx` numbers (default `8`: `p: 2` is `16px`) |
 | `-e <GLOB>` | `--exclude` | Skip paths (gitignore syntax, repeatable) |
 | `-s` | `--staged` | Pre-commit mode: report findings in staged files, fix and re-stage them |
 | `-U` | `--unsafe-fixes` | Also apply suggested fixes (`use/exact`), see [Fix safety](#fix-safety) |
@@ -161,6 +162,12 @@ tidy -nq                     # report only, silent when clean
 | `use/partial` | warning | none | Inline style contains all of `.center-text` plus `font-weight: bold` |
 | `move/inline` | warning | none | `style="margin-top: 37px"` matches no class |
 | `move/style-block` | warning | none | `<style>` in `.html/.htm/.php/.erb/.hbs/.twig` (SFC styles in Vue, Svelte, Astro are fine) |
+
+MUI `sx={{ ... }}` props in `.jsx/.tsx/.js/.ts` are checked like inline
+styles and reported as `sx`: `sx={{ p: 2 }}` equal to `.pad-2 { padding: 16px }`
+is `use/exact` ("use .pad-2 instead of sx"), and an `sx` that matches no class is
+`move/inline` ("move to a shared class"). `sx` findings are always report-only,
+even with `-U`.
 
 `duplicate/props` skips deliberate fallbacks: vendor values
 (`display: -webkit-box; display: flex`) and a later `var()`, `calc()`,
@@ -376,6 +383,21 @@ offline. Errors exit with `2`.
   whitespace, lower-case hex colours, canonical `!important`, and comma and
   parenthesis spacing. JSX style objects are converted (`fontSize: 14` becomes
   `font-size: 14px`; unitless properties stay bare).
+- MUI `sx` objects are translated to CSS first. camelCase keys become
+  kebab-case; `m/mt/mr/mb/ml/mx/my` and `p/pt/pr/pb/pl/px/py` expand to
+  `margin*`/`padding*` (`mx` sets `margin-left` and `margin-right`), and
+  `bgcolor` becomes `background-color`. Numbers follow the default MUI theme:
+  spacing keys (`m*`, `p*`, `margin*`, `padding*`, `gap`, `rowGap`,
+  `columnGap`) are `n × 8px` (`--sx-spacing`), sizes (`width`, `height`,
+  `min/max*`) are a percentage for `0 < n ≤ 1` and px otherwise,
+  `borderRadius` is `n × 4px`, `border: 1` is `1px solid`, unitless
+  properties (`opacity`, `zIndex`, `flexGrow`, `fontWeight`, `lineHeight`)
+  stay bare and anything else gets `px`. An `sx` with theme tokens
+  (`'primary.main'`, `'text.secondary'`, `'divider'`), callbacks, responsive
+  values (`{ xs: 1, md: 2 }` or arrays), variables or `${}` templates is
+  skipped entirely. Nested selector keys (`'&:hover'`, `'& .child'`,
+  `'@media ...'`) are ignored and the remaining top-level declarations are
+  still checked; the finding then says "nested selectors ignored".
 - Similarity is `shared declarations / union of property names`, so two
   5-property rules that differ in one value score 4/5 = 0.8. Partial matches
   need a score of at least `-r` (default `0.75`) and at least 3 shared
