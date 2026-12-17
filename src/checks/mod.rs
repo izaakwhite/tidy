@@ -1,6 +1,7 @@
 //! The reusability checks. Each produces [`Finding`]s; selection by the
 //! `-d/-u/-m` flags happens here.
 
+pub mod conflict;
 pub mod duplicate;
 pub mod move_;
 pub mod use_;
@@ -128,15 +129,16 @@ impl Project {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Options {
     pub threshold: f64,
     pub min_decls: usize,
+    pub tw_prefix: String,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { threshold: 0.75, min_decls: 2 }
+        Options { threshold: 0.75, min_decls: 2, tw_prefix: String::new() }
     }
 }
 
@@ -219,6 +221,9 @@ pub fn run(project: &Project, opts: &Options, sel: &Selection) -> Vec<Finding> {
     }
     if sel.enabled(Duplicate, "partial") {
         out.extend(duplicate::partial(&project.rules, opts));
+    }
+    if sel.enabled(Duplicate, "conflict") {
+        out.extend(conflict::conflict(project, &opts.tw_prefix));
     }
 
     let want_use = sel.enabled(Use, "exact") || sel.enabled(Use, "partial");

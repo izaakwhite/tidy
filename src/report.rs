@@ -83,7 +83,11 @@ pub fn tally(findings: &[Finding], states: &[State]) -> Tally {
 }
 
 fn loc_text(f: &Finding) -> Vec<String> {
-    f.locations.iter().map(|l| format!("{}:{}", rel(&l.file), l.line)).collect()
+    let mut v: Vec<String> = f.locations.iter().map(|l| format!("{}:{}", rel(&l.file), l.line)).collect();
+    if f.sub == "conflict" {
+        v.dedup();
+    }
+    v
 }
 
 fn fix_hint(info: &RunInfo) -> &'static str {

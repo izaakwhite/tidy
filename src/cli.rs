@@ -4,17 +4,20 @@ use std::path::PathBuf;
 
 pub const MOVE_SUBS: &[&str] = &["inline", "style-block"];
 pub const USE_SUBS: &[&str] = &["exact", "partial"];
-pub const DUP_SUBS: &[&str] = &["classes", "selectors", "blocks", "props", "partial"];
+pub const DUP_SUBS: &[&str] = &["classes", "selectors", "blocks", "props", "partial", "conflict"];
 
 const AFTER_HELP: &str = "\
 \x1b[1mCATEGORIES\x1b[0m (bare flag = every subcategory; no category flag = run everything)
-  -d, --duplicate[=classes,selectors,blocks,props,partial]
+  -d, --duplicate[=classes,selectors,blocks,props,partial,conflict]
         classes    same class token repeated in one class attribute     (safe fix)
         selectors  same selector (+ @media context) defined more than once
         blocks     different selectors with identical declarations -> combine them
         props      same property twice in one rule (redundant / overridden)
                    identical duplicates: safe fix (the earlier copy is removed)
         partial    rules sharing >= 3 declarations above --threshold
+        conflict   classes on one element that set the same thing: Tailwind
+                   utilities of one family (p-2 p-4), or stylesheet classes
+                   setting one property differently (modifiers exempt)
   -u, --use[=exact,partial]
         exact      inline style identical to an existing .class    (suggested fix)
         partial    inline style contains / closely resembles a .class
@@ -92,12 +95,12 @@ pub struct Cli {
     )]
     pub use_: Option<Vec<String>>,
 
-    /// Duplicate styling checks [subs: classes, selectors, blocks, props, partial]
+    /// Duplicate styling checks [subs: classes, selectors, blocks, props, partial, conflict]
     #[arg(
         short = 'd', long = "duplicate", value_name = "SUBS",
         num_args = 0..=1, require_equals = true, value_delimiter = ',',
         default_missing_value = "all",
-        value_parser = PossibleValuesParser::new(["all", "classes", "selectors", "blocks", "props", "partial"]),
+        value_parser = PossibleValuesParser::new(["all", "classes", "selectors", "blocks", "props", "partial", "conflict"]),
         hide_possible_values = true,
     )]
     pub dup: Option<Vec<String>>,
@@ -109,6 +112,13 @@ pub struct Cli {
     /// Minimum declarations for duplicate blocks / partial matches
     #[arg(short = 'k', long = "min-decls", value_name = "N", default_value_t = 2)]
     pub min_decls: usize,
+
+    #[arg(
+        long = "tw-prefix",
+        value_name = "P",
+        help = "Tailwind class prefix for duplicate/conflict (`tw-`, or `tw:` for v4)"
+    )]
+    pub tw_prefix: Option<String>,
 
     /// Glob to exclude (gitignore syntax, repeatable)
     #[arg(short = 'e', long, value_name = "GLOB")]
