@@ -1,0 +1,38 @@
+/* Style fights: !important rules that beat inline styles (see StyleFight.tsx). */
+
+.fight-title {
+  color: #b91c1c !important;
+  letter-spacing: 0.02em;
+}
+
+.fight-panel .fight-label {
+  font-weight: 700 !important;
+}
+
+span.fight-tag {
+  border-radius: 9999px !important;
+}
+
+.fight-link:hover {
+  text-decoration: underline !important;
+}
+
+.fight-note {
+  color: #334155;
+  line-height: 1.6;
+}
+
+.fight-banner {
+  background: #fef3c7 !important;
+}
+
+/* Clean: !important on a property the inline style does not set. */
+.fight-card {
+  padding: 24px !important;
+  border: 1px solid #e5e7eb;
+}
+
+/* Clean: an !important utility with no inline style anywhere. */
+.u-hidden {
+  display: none !important;
+}

@@ -83,3 +83,25 @@ Paths are relative to `fixtures/bad-site/`.
 | move/inline | 3 flagged + 1 dynamic skip |
 | move/style-block | 1 |
 | clean/should-not-flag | 17 entries |
+
+## style fights / !important (StyleFight.tsx, fight.css)
+
+`move/important` flags a stylesheet `!important` that fights an inline style over the same property on the same element (or an inline `!important` that beats a class rule). `!important` on its own is never flagged. The files existing before this section contain no `!important` at all, so they have no genuine style fights, and the counts above are unchanged. Paths are relative to `fixtures/bad-site/`.
+
+| # | Category | File | Line | Description |
+|---|----------|------|------|-------------|
+| I1 | move/important | src/components/StyleFight.tsx:6 + src/styles/fight.css:4 | 6 / 4 | `.fight-title { color: #b91c1c !important }` beats inline `color: '#1d4ed8'` on the same `<h2>` |
+| I2 | move/important (descendant) | src/components/StyleFight.tsx:7 + src/styles/fight.css:9 | 7 / 9 | `.fight-panel .fight-label { font-weight: 700 !important }` beats inline `fontWeight: 400` (last compound `.fight-label`) |
+| I3 | move/important (compound) | src/components/StyleFight.tsx:8 + src/styles/fight.css:13 | 8 / 13 | `span.fight-tag { border-radius: 9999px !important }` beats inline `borderRadius: '4px'` on a `<span>` |
+| I4 | move/important (:hover, lower confidence) | src/components/StyleFight.tsx:12 + src/styles/fight.css:17 | 12 / 17 | `.fight-link:hover { text-decoration: underline !important }` vs inline `textDecoration: 'none'` on a multi-line `<a>` tag; reported "only while :hover" |
+| I5 | move/important (inline !important) | src/components/StyleFight.tsx:16 + src/styles/fight.css:21 | 16 / 21 | inline `color: '#0f766e !important'` beats `.fight-note { color: #334155 }` |
+| I6 | move/important (rule-only) | src/styles/fight.css:26 + src/components/StyleFight.tsx:17 | 26 / 17 | `.fight-banner { background: #fef3c7 !important }` beats inline `background` on an element that gets `fight-banner` through `className={cx(...)}`. Reported at the rule first |
+| I7 | move/inline (side effect) | src/components/StyleFight.tsx | 6, 7, 8, 12, 16, 17, 20, 22 | Every literal inline style in StyleFight.tsx matches no class, so each is also a `move/inline` (8 findings) |
+
+| # | Category | File | Line | Description |
+|---|----------|------|------|-------------|
+| IC1 | clean/should-not-flag (important) | src/components/StyleFight.tsx:20 + src/styles/fight.css:30 | 20 / 30 | `.fight-card { padding: 24px !important }`: the inline style sets `color`, not `padding` |
+| IC2 | clean/should-not-flag (important) | src/components/StyleFight.tsx:21 + src/styles/fight.css:36 | 21 / 36 | `.u-hidden { display: none !important }`: an `!important` utility with no inline style |
+| IC3 | clean/should-not-flag (important) | src/components/StyleFight.tsx | 22 | Inline `color` on a `<p>` with no class; `.fight-title`'s `!important` color does not apply |
+
+Counts with these files: move/important 6, move/inline 11 (3 + 8). Every other count is unchanged.
