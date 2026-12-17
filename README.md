@@ -116,11 +116,12 @@ Without `-n`, `tidy` reports and applies safe fixes.
 | `-n` | `--dry` | Report only, write nothing (with `--update`: only check) |
 | `-m[=SUBS]` | `--move` | "Should move" checks: `inline`, `style-block`, `important` |
 | `-u[=SUBS]` | `--use` | "Should use" checks: `exact`, `partial` |
-| `-d[=SUBS]` | `--duplicate` | Duplicate checks: `classes`, `selectors`, `blocks`, `props`, `partial` |
+| `-d[=SUBS]` | `--duplicate` | Duplicate checks: `classes`, `selectors`, `blocks`, `props`, `partial`, `conflict` |
 | `-r <0-1>` | `--threshold` | Similarity ratio for partial matches (default `0.75`) |
 | `-k <N>` | `--min-decls` | Minimum declarations for duplicate blocks / partial matches (default `2`) |
 | | `--sx-spacing <PX>` | MUI theme spacing unit for `sx` numbers (default `8`: `p: 2` is `16px`) |
 | `-e <GLOB>` | `--exclude` | Skip paths (gitignore syntax, repeatable) |
+| | `--tw-prefix <P>` | Tailwind class prefix for `duplicate/conflict` (`tw-`, or `tw:` for v4) |
 | `-s` | `--staged` | Pre-commit mode: report findings in staged files, fix and re-stage them |
 | `-U` | `--unsafe-fixes` | Also apply suggested fixes (`use/exact`), see [Fix safety](#fix-safety) |
 | `-S` | `--strict` | Warnings fail the run too |
@@ -158,6 +159,7 @@ tidy -nq                     # report only, silent when clean
 | `duplicate/blocks` | error for the same selector, warning for different ones | none | `.alert-box` and `.old-alert` with identical declarations → `.alert-box, .old-alert { ... }` |
 | `duplicate/props` | error (same value), warning (overridden) | safe, for the same value | `.warning { color: red; color: red }` |
 | `duplicate/partial` | warning | none | Two rules sharing 4 of 5 declarations |
+| `duplicate/conflict` | error (Tailwind, same family), warning (partial overlap, stylesheet classes) | none | `class="p-2 p-4"`; `class="card compact"` where `.card` and `.compact` set `padding` differently |
 | `use/exact` | error | suggested | `style="text-align:center; color:#333"` equals `.center-text` |
 | `use/partial` | warning | none | Inline style contains all of `.center-text` plus `font-weight: bold` |
 | `move/inline` | warning | none | `style="margin-top: 37px"` matches no class |
@@ -178,6 +180,26 @@ gradient, `clamp()`, `dvh` and similar.
 inline style on the same element and property, or an inline `!important` beats
 a class rule. Keep the property in one place. `!important` on its own
 (utilities, resets, third-party overrides) is never flagged.
+
+`duplicate/conflict` looks at the classes of one element:
+
+- **Tailwind**: two utilities in one family with the same variants and the same
+  `!` flag (`p-2 p-4`, `md:p-2 md:p-4`, `text-red-500 text-blue-600`,
+  `w-4 w-[3px]`) is an error. Only one applies, and Tailwind's CSS order picks
+  it, not the class order. A partial overlap (`p-4 px-2`, `m-2 mt-4`,
+  `inset-0 top-2`, `rounded rounded-t-lg`) is a warning that names the shared
+  sides, because refining one side is often intended. `!p-4 p-2` is not
+  reported: the important one wins on purpose.
+- **Stylesheets**: two non-Tailwind classes whose simple `.name` rules (same
+  `@media` context) set one property to different values is a warning. In the
+  same file, the later rule wins and the warning says so. Across files, the
+  result depends on stylesheet load order. Equal values are left to the other
+  duplicate checks, and so is a lone `!important`, which picks the winner on
+  purpose. Pairs that override on purpose are skipped: one name is the other
+  plus a modifier suffix (`btn` / `btn--large`, `btn-large`, `card_compact`),
+  either one is a state class (`is-*`, `has-*`, `active`, `disabled`,
+  `selected`, ...), or a compound selector such as `.card.compact` already
+  handles the pair.
 
 ### Fix safety
 
@@ -425,6 +447,16 @@ offline. Errors exit with `2`.
   `margin-top`). When the class reaches the element through an expression
   (`className={cx('banner', x)}`, `styles.banner`, `:class`, `class:banner`),
   the finding is reported once at the `!important` rule.
+- Tailwind families (`duplicate/conflict`) come from a compact table modelled
+  on tailwind-merge's class groups: spacing, sizing, text size, colour and
+  alignment, font weight and family, leading, tracking, background, border,
+  ring and shadow colours, border width, radius, shadow, opacity, display,
+  position, inset, z-index, overflow, and flex and grid alignment. Variant
+  stacks are compared as sets (`dark:md:` = `md:dark:`). `!p-4` and `p-4!`,
+  negative values (`-mt-2`), arbitrary values (`p-[3px]`, `bg-[#fff]`) and
+  arbitrary properties (`[color:red]`, one family per property) are understood.
+  Set a prefix with `--tw-prefix tw-` (v3) or `--tw-prefix tw:` (v4). Unknown
+  or custom classes are never reported.
 
 ## Development
 

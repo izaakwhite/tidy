@@ -8,6 +8,7 @@ mod fix;
 mod git;
 mod markup;
 mod report;
+mod tailwind;
 mod theme;
 mod update;
 mod walk;
@@ -162,7 +163,11 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
 
     // ---- checks
     let t = Instant::now();
-    let opts = Options { threshold: cli.threshold, min_decls: cli.min_decls.max(1) };
+    let opts = Options {
+        threshold: cli.threshold,
+        min_decls: cli.min_decls.max(1),
+        tw_prefix: cli.tw_prefix.clone().unwrap_or_default(),
+    };
     let findings: Vec<Finding> = checks::run(&project, &opts, &Selection::from_cli(cli))
         .into_iter()
         .filter(|f| f.locations.iter().any(|l| in_scope(&scope, &l.file)))

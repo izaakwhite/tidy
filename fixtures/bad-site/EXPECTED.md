@@ -130,3 +130,26 @@ sx findings are report-only: none of them has a fix, even with `-U`.
 | IC3 | clean/should-not-flag (important) | src/components/StyleFight.tsx | 22 | Inline `color` on a `<p>` with no class; `.fight-title`'s `!important` color does not apply |
 
 Counts with these files: move/important 6, move/inline +8. Every other count is unchanged by this section.
+
+## class conflicts (ConflictBadge.tsx)
+
+Classes on one element that set the same thing (`duplicate/conflict`). The stylesheet cases use `src/styles/conflict.css`. Paths are relative to `fixtures/bad-site/`.
+
+| # | Category | File | Line | Description |
+|---|----------|------|------|-------------|
+| 40 | duplicate/conflict (error) | src/components/ConflictBadge.tsx | 4 | `p-2 p-4`: both set padding |
+| 41 | duplicate/conflict (error) | src/components/ConflictBadge.tsx | 5 | `md:p-2 md:p-4`: same family, same variant |
+| 42 | duplicate/conflict (warning, partial) | src/components/ConflictBadge.tsx | 6 | `p-4 px-2`: overlap on padding-left and padding-right |
+| 43 | duplicate/conflict (error) | src/components/ConflictBadge.tsx | 7 | `text-red-500 text-blue-600`: both set text colour |
+| 44 | duplicate/conflict (error) | src/components/ConflictBadge.tsx | 8 | `!w-4 !w-[3px]`: important and arbitrary width |
+| 45 | duplicate/conflict (warning) | src/components/ConflictBadge.tsx + src/styles/conflict.css:1 / 6 (rule lines) | 9 | `pill tag-tight`: both set padding, same file, so `.tag-tight` wins (later) |
+| 46 | duplicate/conflict (warning) | src/components/ConflictBadge.tsx + src/styles/components.css:18 / src/styles/conflict.css:11 (rule lines) | 10 | `card frame`: both set border-radius in different files, so the result depends on load order |
+| C18 | clean/should-not-flag | src/components/ConflictBadge.tsx | 3 | `flex items-center justify-between`: different families |
+| C19 | clean/should-not-flag | src/components/ConflictBadge.tsx | 11 | `p-2 md:p-4`: different variants |
+| C20 | clean/should-not-flag | src/components/ConflictBadge.tsx | 12 | `text-sm text-red-500`: size vs colour |
+| C21 | clean/should-not-flag | src/components/ConflictBadge.tsx | 13 | `btn btn--large`: `.btn--large` (conflict.css:16) is a modifier of `.btn`, which is exempt |
+| C22 | clean/should-not-flag | src/components/ConflictBadge.tsx | 14 | `px-2 py-4`: different sides |
+
+The other fixture files have no class conflicts. The duplicate `p-4` / `grid-cols-3` / `text-gray-600` tokens are `duplicate/classes`, and `btn btn-primary` is a modifier pair.
+
+Count: duplicate/conflict 7 (4 errors, 3 warnings). All other counts are unchanged.
