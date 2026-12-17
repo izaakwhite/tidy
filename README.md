@@ -14,10 +14,63 @@ It is **not** a linter or formatter. It does not check formatting, naming or
 style rules. Teams usually pair it with their own linter and formatter
 (stylelint, Prettier, ...) in the same hook.
 
-## Install / run
+## Install
+
+Prebuilt binaries are on the [Releases page](https://github.com/izaakwhite/tidy/releases). Each archive comes with a `.sha256` checksum.
+
+| Platform | Archive |
+|---|---|
+| Windows 10/11 (x64) | `tidy-<version>-x86_64-pc-windows-msvc.zip` |
+| macOS, Apple Silicon | `tidy-<version>-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `tidy-<version>-x86_64-apple-darwin.tar.gz` |
+| Ubuntu 22.04+ / glibc Linux (x64) | `tidy-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| Any x64 Linux (static, e.g. Alpine, containers) | `tidy-<version>-x86_64-unknown-linux-musl.tar.gz` |
+
+### Linux
 
 ```sh
-cargo install --path .        # puts `tidy` on your PATH
+V=v0.1.0
+T=x86_64-unknown-linux-gnu        # or x86_64-unknown-linux-musl
+curl -fsSLO https://github.com/izaakwhite/tidy/releases/download/$V/tidy-$V-$T.tar.gz
+curl -fsSLO https://github.com/izaakwhite/tidy/releases/download/$V/tidy-$V-$T.tar.gz.sha256
+sha256sum -c tidy-$V-$T.tar.gz.sha256
+tar xzf tidy-$V-$T.tar.gz
+sudo install tidy-$V-$T/tidy /usr/local/bin/
+```
+
+> Some distros ship HTML Tidy as `/usr/bin/tidy`. `/usr/local/bin` comes first on the default PATH; check with `which tidy`.
+
+### macOS
+
+```sh
+V=v0.1.0
+T=aarch64-apple-darwin            # or x86_64-apple-darwin on Intel
+curl -fsSLO https://github.com/izaakwhite/tidy/releases/download/$V/tidy-$V-$T.tar.gz
+tar xzf tidy-$V-$T.tar.gz
+xattr -d com.apple.quarantine tidy-$V-$T/tidy 2>/dev/null   # binary is unsigned
+sudo install tidy-$V-$T/tidy /usr/local/bin/
+```
+
+### Windows (PowerShell)
+
+```powershell
+$V = "v0.1.0"; $T = "x86_64-pc-windows-msvc"
+Invoke-WebRequest "https://github.com/izaakwhite/tidy/releases/download/$V/tidy-$V-$T.zip" -OutFile tidy.zip
+Expand-Archive tidy.zip -DestinationPath "$env:LOCALAPPDATA\tidy" -Force
+# add "$env:LOCALAPPDATA\tidy\tidy-$V-$T" to your PATH
+```
+
+### Other options
+
+```sh
+gh release download v0.1.0 -R izaakwhite/tidy -p '*linux-gnu.tar.gz'   # GitHub CLI
+cargo install --git https://github.com/izaakwhite/tidy                  # build from source
+cargo install --path .                                                  # from a local checkout
+```
+
+## Run
+
+```sh
 tidy --dry                    # report only
 yarn tidy --dry               # from this repo, via package.json -> cargo run
 ```
