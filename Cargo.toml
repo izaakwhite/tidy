@@ -1,6 +1,6 @@
 [package]
 name = "tidy"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "CSS reusability checker: finds duplicate CSS and inline styles that should use or move to existing classes. Built for pre-commit hooks."
 license = "MIT"
