@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bad Site</title>
+    <style>
+      .announcement {
+        background: #1e3a8a;
+        color: #fff;
+        padding: 8px;
+      }
+      /* .card { display: none; } */
+    </style>
+  </head>
+  <body>
+    <div class="announcement" style="text-align:center; color:#333">Free shipping this week!</div>
+    <noscript>
+      <div class="card shadow card">
+        <p style="COLOR: #333 ;  Text-Align : center;">Please enable JavaScript.</p>
+        <p style="text-align: center; color: #333; font-weight: bold">This site needs JS.</p>
+        <p style="background:#fee2e2; border:1px solid #f87171; padding:12px">Error loading app.</p>
+        <p style="margin-top: 37px; opacity: 0.85">Sorry about that.</p>
+        <p class="muted">Contact support if this persists.</p>
+      </div>
+    </noscript>
+    <div id="root" class="min-h-screen flex min-h-screen"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

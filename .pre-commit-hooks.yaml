@@ -1,0 +1,7 @@
+- id: tidy
+  name: tidy (CSS reusability)
+  description: Flags duplicated CSS and inline styles that should use or move to existing classes.
+  entry: tidy --staged
+  language: rust
+  pass_filenames: true
+  files: \.(css|scss|less|pcss|styl|html?|jsx|tsx|js|ts|vue|svelte|astro|php|erb|hbs|twig)$

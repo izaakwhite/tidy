@@ -1,0 +1,70 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Global base styles */
+/* .btn { color: red; background: blue; } -- old button, commented out */
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: #fafafa;
+}
+
+.center-text {
+  text-align: center;
+  color: #333;
+}
+
+.muted {
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.btn {
+  padding: 8px 16px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.warning {
+  color: red;
+  color: red;
+  font-weight: bold;
+}
+
+.container {
+  margin: 0;
+  margin: 10px;
+  max-width: 1200px;
+}
+
+.clamp {
+  display: -webkit-box;
+  display: flex;
+  overflow: hidden;
+}
+
+.alert-box {
+  background: #fee2e2;
+  border: 1px solid #f87171;
+  padding: 12px;
+  border-radius: 6px;
+}
+
+@media (max-width: 768px) {
+  .container {
+    padding: 0 16px;
+  }
+}
+
+@media (max-width: 768px) {
+  .container {
+    padding: 0 16px;
+  }
+}
+
+.site-link {
+  color: #2563eb;
+  text-decoration: none;
+}

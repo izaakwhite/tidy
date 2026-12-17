@@ -1,0 +1,85 @@
+# bad-site: expected `tidy` findings
+
+Fixture for the `tidy` CSS analyzer. Line numbers are 1-based and were checked after the files were written.
+Paths are relative to `fixtures/bad-site/`.
+
+## Planted issues
+
+| # | Category | File | Line | Description |
+|---|----------|------|------|-------------|
+| 1 | duplicate/classes | index.html | 19 | `class="card shadow card"`: `card` appears twice |
+| 2 | duplicate/classes | index.html | 27 | `class="min-h-screen flex min-h-screen"`: Tailwind `min-h-screen` appears twice |
+| 3 | duplicate/classes | src/App.tsx | 11 | `className="container mx-auto p-4 flex p-4 flex-col"`: `p-4` appears twice |
+| 4 | duplicate/classes | src/App.tsx | 13 | `className="grid grid-cols-3 gap-6 grid-cols-3"`: `grid-cols-3` appears twice |
+| 5 | duplicate/classes | src/components/Header.tsx | 12 | `className="site-link site-link"` |
+| 6 | duplicate/classes | src/components/Header.tsx | 13 | `className="btn btn primary"`: `btn` appears twice |
+| 7 | duplicate/classes | src/components/Card.tsx | 9 | `className="card card p-4 shadow"` |
+| 8 | duplicate/classes | src/components/Card.tsx | 11 | `className="text-gray-600 text-sm text-gray-600"` |
+| 9 | duplicate/selectors | src/styles/global.css:24 + src/styles/components.css:7 | 24 / 7 | `.btn` defined in two files |
+| 10 | duplicate/selectors | src/styles/components.css | 24, 29 | `.card-title` defined twice in the same file |
+| 11 | duplicate/selectors | src/styles/legacy.css | 3 | `.card-title` defined a third time, in another file (see #10) |
+| 12 | duplicate/selectors | src/styles/components.css | 71, 77 | `.footer-links` defined twice in the same file. The bodies are identical, so this is also #16 |
+| 13 | duplicate/selectors | src/styles/global.css | 55-59, 61-65 | Two identical `@media (max-width: 768px) { .container { padding: 0 16px } }` blocks |
+| 14 | duplicate/selectors | src/styles/components.css:57 + src/styles/theme.scss:17 | 57 / 17 | `.badge` defined in a .css and a .scss file, with identical bodies (also #17) |
+| 15 | duplicate/blocks | src/styles/global.css:48, src/styles/components.css:34, src/styles/legacy.css:8 | 48 / 34 / 8 | `.alert-box`, `.notice-panel` and `.old-alert` have the same 4 declarations (background, border, padding, border-radius). `.notice-panel` lists them in a different order |
+| 16 | duplicate/blocks | src/styles/components.css | 71 / 77 | `.footer-links` x2 with identical bodies (same-selector case) |
+| 17 | duplicate/blocks | src/styles/components.css:57 + src/styles/theme.scss:17 | 57 / 17 | `.badge` bodies are identical (4 props) |
+| 18 | duplicate/props | src/styles/global.css | 31-32 | `.warning`: `color: red; color: red;` (same value repeated) |
+| 19 | duplicate/props | src/styles/global.css | 37-38 | `.container`: `margin: 0; margin: 10px;` (value overridden) |
+| 20 | duplicate/props | src/styles/legacy.css | 32-33 | `.legacy-btn`: `border: none` repeated |
+| 21 | duplicate/props | src/styles/legacy.css | 34-35 | `.legacy-btn`: `padding: 4px; padding: 6px;` (value overridden) |
+| 22 | duplicate/props | src/styles/theme.scss | 25-26 | `.theme-accent`: `color: $primary` repeated (SCSS variable value) |
+| 23 | duplicate/partial | src/styles/components.css | 41 / 49 | `.price-tag` and `.price-tag-featured` share 4 of 5 declarations (only letter-spacing differs) |
+| 24 | duplicate/partial | src/styles/legacy.css | 15 / 23 | `.legacy-heading` and `.legacy-title` share 4 of 5 (only margin differs) |
+| 25 | duplicate/partial (weak, optional) | src/styles/global.css:24 + src/styles/components.css:7 | 24 / 7 | The two `.btn` rules share 2 of 3 declarations (padding, border-radius) |
+| 26 | use/exact | index.html | 17 | `style="text-align:center; color:#333"` equals `.center-text` (global.css:14). No spaces |
+| 27 | use/exact | index.html | 20 | `style="COLOR: #333 ;  Text-Align : center;"` equals `.center-text`. Upper/mixed case, reordered, odd spacing, trailing `;` |
+| 28 | use/exact | src/components/Hero.tsx | 4 | `style={{ textAlign: 'center', color: '#333' }}` equals `.center-text` (JSX camelCase) |
+| 29 | use/exact | src/components/Footer.tsx | 8 | `style={{ fontSize: '14px', color: '#6B7280' }}` equals `.muted` (global.css:19). Uppercase hex, reordered |
+| 30 | use/exact | src/components/Card.tsx | 15 | `style={{ textAlign: 'right' }}` equals `.text-right` (legacy.css:44). One property |
+| 31 | use/partial (superset) | index.html | 21 | `.center-text` props plus `font-weight: bold` |
+| 32 | use/partial (superset) | src/components/Hero.tsx | 7 | `.center-text` props (reordered) plus `fontSize: '18px'` |
+| 33 | use/partial (subset) | index.html | 22 | `background`, `border` and `padding` only: `.alert-box`/`.notice-panel`/`.old-alert` minus `border-radius` |
+| 34 | use/partial (subset) | src/components/Hero.tsx | 10 | `display:flex; flex-direction:column; align-items:center`: `.hero-box` (components.css:64) minus `gap` |
+| 35 | move/inline | index.html | 23 | `style="margin-top: 37px; opacity: 0.85"` matches no class |
+| 36 | move/inline | src/components/Header.tsx | 5 | `style={{ zIndex: 50, backdropFilter: 'blur(4px)' }}` matches nothing (numeric JSX value) |
+| 37 | move/inline | src/components/Pricing.tsx | 15 | `style={{ fontStyle: 'italic', marginLeft: '3px' }}` matches nothing |
+| 38 | move/inline: SKIP (dynamic) | src/components/Card.tsx | 13 | `style={{ width: \`${progress}%\` }}` uses a template literal, so it should be skipped or marked dynamic and not flagged |
+| 39 | move/style-block | index.html | 7-14 | `<style>` block in the HTML head (`.announcement`). It contains a commented-out `.card` that must be ignored |
+
+## Clean / should-not-flag
+
+| # | Category | File | Line | Description |
+|---|----------|------|------|-------------|
+| C1 | clean/should-not-flag | src/styles/global.css | 6 | Comment `/* .btn { color: red; background: blue; } */`: fake selector inside a comment |
+| C2 | clean/should-not-flag | src/styles/components.css | 2-5 | Multi-line comment with fake `.card-title` and `.hero-banner` rules |
+| C3 | clean/should-not-flag | src/styles/theme.scss | 5 | SCSS `//` line comment with fake `.badge` rule |
+| C4 | clean/should-not-flag | index.html | 13 | Fake `.card` rule inside a CSS comment in the `<style>` block |
+| C5 | clean/should-not-flag | src/styles/global.css | 43-44 | `.clamp`: `display: -webkit-box; display: flex;` is a legit vendor fallback, not a duplicate prop |
+| C6 | clean/should-not-flag | src/styles/global.css | 8, 14, 19, 67 | `body`, `.center-text`, `.muted`, `.site-link` are unique rules (some are targets of use/* hits but not duplicates themselves) |
+| C7 | clean/should-not-flag | src/styles/components.css | 13, 18, 64 | `.btn-primary`, `.card`, `.hero-box` are unique |
+| C8 | clean/should-not-flag | src/styles/legacy.css | 39, 44 | `.flex-row`, `.text-right` are unique |
+| C9 | clean/should-not-flag | src/styles/theme.scss | 7-15, 29 | `.theme-surface` (with nested `&:hover`), `.theme-ok` |
+| C10 | clean/should-not-flag | src/styles/global.css | 1-3 | `@tailwind` directives |
+| C11 | clean/should-not-flag | src/App.tsx | 9 | `className="flex flex-col min-h-screen"`: `flex` and `flex-col` are different classes, not dupes |
+| C12 | clean/should-not-flag | src/components/Header.tsx | 4, 7, 10, 11 | Clean className lists |
+| C13 | clean/should-not-flag | src/components/Hero.tsx | 3, 11, 12 | `hero-box py-16`, `btn btn-primary` (`btn` and `btn-primary` are different classes), `muted` |
+| C14 | clean/should-not-flag | src/components/Card.tsx | 10, 12, 13 | Clean classNames (line 13's style is the dynamic skip) |
+| C15 | clean/should-not-flag | src/components/Pricing.tsx | 8-14 | Clean classNames |
+| C16 | clean/should-not-flag | src/components/Footer.tsx | 3-6, 9 | Clean classNames |
+| C17 | clean/should-not-flag | index.html | 17, 24 | `class="announcement"`, `class="muted"` (line 17's inline style is #26) |
+
+## Counts
+
+| Category | Count |
+|----------|-------|
+| duplicate/classes | 8 |
+| duplicate/selectors | 6 (#9-#14; #10/#11 are one selector in 3 places) |
+| duplicate/blocks | 3 groups (#15-#17) |
+| duplicate/props | 5 |
+| duplicate/partial | 2 strong + 1 weak/optional |
+| use/exact | 5 |
+| use/partial | 4 (2 superset, 2 subset) |
+| move/inline | 3 flagged + 1 dynamic skip |
+| move/style-block | 1 |
+| clean/should-not-flag | 17 entries |

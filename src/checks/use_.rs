@@ -1,0 +1,333 @@
+//! `use/*`: inline styles that duplicate (all or most of) an existing class.
+
+use super::{Category, Finding, Location, Options, Severity, decl_compact, decl_text, effective, similarity};
+use crate::css::Rule;
+use crate::fix::{Edit, Fix};
+use crate::markup::{ClassAttr, InlineStyle, Markup, StyleKind};
+use crate::walk::rel;
+use colored::Colorize;
+use regex::Regex;
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+static SINGLE_CLASS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\.(-?[A-Za-z_][\w-]*)$").unwrap());
+
+/// A rule of the form `.name { ... }` outside any at-rule.
+#[derive(Debug)]
+pub struct ClassDef<'a> {
+    pub name: &'a str,
+    pub rule: &'a Rule,
+    pub map: BTreeMap<&'a str, &'a str>,
+}
+
+impl ClassDef<'_> {
+    fn location(&self) -> String {
+        format!("{}:{}", rel(&self.rule.file), self.rule.line)
+    }
+}
+
+pub struct ClassIndex<'a> {
+    pub defs: Vec<ClassDef<'a>>,
+}
+
+type Pairs = Vec<(String, String)>;
+
+#[derive(Debug)]
+pub enum Match<'i, 'a> {
+    /// Inline declarations equal these classes (same body, distinct names).
+    Exact(Vec<&'i ClassDef<'a>>),
+    /// Inline contains every declaration of the class, plus `extra`.
+    Superset { def: &'i ClassDef<'a>, extra: Pairs },
+    /// Similar above the threshold: `missing` from inline, `extra` in inline
+    /// (including props whose value differs).
+    Similar { def: &'i ClassDef<'a>, shared: usize, sim: f64, missing: Pairs, extra: Pairs },
+    None,
+}
+
+fn owned<'x>(it: impl Iterator<Item = (&'x &'x str, &'x &'x str)>) -> Pairs {
+    it.map(|(p, v)| (p.to_string(), v.to_string())).collect()
+}
+
+fn pairs_text(p: &Pairs) -> String {
+    decl_text(p.iter().map(|(a, b)| (a.as_str(), b.as_str())))
+}
+
+impl<'a> ClassIndex<'a> {
+    pub fn new(rules: &'a [Rule]) -> Self {
+        let defs = rules
+            .iter()
+            .filter(|r| r.context.is_empty())
+            .filter_map(|r| {
+                let name = SINGLE_CLASS.captures(&r.selector)?.get(1)?.as_str();
+                Some(ClassDef { name, rule: r, map: effective(&r.decls) })
+            })
+            .filter(|d| !d.map.is_empty())
+            .collect();
+        ClassIndex { defs }
+    }
+
+    pub fn classify<'i>(&'i self, style: &InlineStyle, opts: &Options) -> Match<'i, 'a> {
+        let inline = effective(&style.decls);
+        let mut exact: Vec<&ClassDef> = Vec::new();
+        for d in &self.defs {
+            if d.map == inline && !exact.iter().any(|e| e.name == d.name) {
+                exact.push(d);
+            }
+        }
+        if !exact.is_empty() {
+            return Match::Exact(exact);
+        }
+        // Largest class fully contained in the inline style.
+        let superset = self
+            .defs
+            .iter()
+            .filter(|d| d.map.len() < inline.len() && d.map.iter().all(|(p, v)| inline.get(p) == Some(v)))
+            .max_by_key(|d| (d.map.len(), std::cmp::Reverse(d.rule.line)));
+        if let Some(def) = superset {
+            let extra = owned(inline.iter().filter(|(p, _)| !def.map.contains_key(*p)));
+            return Match::Superset { def, extra };
+        }
+        let mut best: Option<(&ClassDef, usize, f64)> = None;
+        for d in &self.defs {
+            let (shared, sim) = similarity(&inline, &d.map);
+            if shared >= opts.min_decls && sim >= opts.threshold && best.is_none_or(|(_, _, s)| sim > s) {
+                best = Some((d, shared, sim));
+            }
+        }
+        match best {
+            Some((def, shared, sim)) => Match::Similar {
+                def,
+                shared,
+                sim,
+                missing: owned(def.map.iter().filter(|(p, v)| inline.get(*p) != Some(*v))),
+                extra: owned(inline.iter().filter(|(p, v)| def.map.get(*p) != Some(*v))),
+            },
+            None => Match::None,
+        }
+    }
+}
+
+/// The class attribute on the same element as `style`, if any.
+pub fn element_class<'m>(m: &'m Markup, style: &InlineStyle) -> Option<&'m ClassAttr> {
+    let tag_start = m.src[..style.span.0].rfind('<')?;
+    let tag_end = m.src[style.span.1..]
+        .find('<')
+        .map(|p| p + style.span.1)
+        .unwrap_or(m.src.len());
+    m.classes
+        .iter()
+        .find(|c| c.value_span.0 > tag_start && c.value_span.0 < tag_end)
+}
+
+fn style_text(m: &Markup, style: &InlineStyle) -> String {
+    m.src[style.span.0..style.span.1].to_string()
+}
+
+/// Rewrite `style="..."` into a class reference. Only for plain string attrs.
+fn exact_fix(m: &Markup, style: &InlineStyle, name: &str) -> Option<Fix> {
+    if style.kind != StyleKind::Attr {
+        return None;
+    }
+    let bytes = m.src.as_bytes();
+    let mut start = style.span.0;
+    while start > 0 && matches!(bytes[start - 1], b' ' | b'\t') {
+        start -= 1;
+    }
+    let remove = Edit { start, end: style.span.1, text: String::new() };
+    let mut edits = Vec::new();
+    match element_class(m, style) {
+        Some(c) if c.tokens.iter().any(|t| t == name) => edits.push(remove),
+        Some(c) if c.fixable => {
+            let (_, end) = c.value_span;
+            let sep = if c.value_span.0 == end { "" } else { " " };
+            edits.push(Edit { start: end, end, text: format!("{sep}{name}") });
+            edits.push(remove);
+        }
+        Some(_) => return None,
+        None => edits.push(Edit {
+            start: style.span.0,
+            end: style.span.1,
+            text: format!("{}=\"{name}\"", m.kind.class_attr()),
+        }),
+    }
+    Some(Fix {
+        file: m.path.clone(),
+        edits,
+        description: format!("replaced inline style with class \"{name}\""),
+    })
+}
+
+pub fn exact_finding(m: &Markup, style: &InlineStyle, defs: &[&ClassDef]) -> Finding {
+    let def = defs[0];
+    let attr = m.kind.class_attr();
+    let class_attr = element_class(m, style);
+    let already = class_attr.is_some_and(|c| c.tokens.iter().any(|t| t == def.name));
+    let inline = decl_compact(style.decls.iter().map(|d| (d.prop.as_str(), d.value.as_str())));
+    let alts: Vec<String> = defs[1..].iter().map(|d| format!(".{}", d.name)).collect();
+    let alt_text = if alts.is_empty() { String::new() } else { format!(" (also matches {})", alts.join(", ")) };
+    let (summary, action) = if already {
+        (
+            format!("inline style {inline} repeats .{} which the element already has{alt_text}", def.name),
+            "remove the style attribute".to_string(),
+        )
+    } else {
+        (
+            format!("inline style {inline} equals .{} ({}){alt_text}", def.name, def.location()),
+            if class_attr.is_some() {
+                format!("remove the style attribute, add class \"{}\" to {attr}", def.name)
+            } else {
+                format!("replace the style attribute with {attr}=\"{}\"", def.name)
+            },
+        )
+    };
+    let fix = exact_fix(m, style, def.name);
+    let details = format!(
+        "{}\nidentical to {} {}{}\n{}",
+        style_text(m, style).strikethrough(),
+        format!(".{}", def.name).bold(),
+        format!("({})", def.location()).dimmed(),
+        if alts.is_empty() { String::new() } else { format!(" {}", format!("also: {}", alts.join(", ")).dimmed()) },
+        if already {
+            "→ element already has the class: drop the inline style".green()
+        } else {
+            format!("→ use .{}", def.name).green()
+        }
+    );
+    Finding {
+        category: Category::Use,
+        sub: "exact",
+        severity: Severity::Error,
+        locations: vec![Location::new(&m.path, style.line)],
+        summary,
+        action,
+        details,
+        fix,
+    }
+}
+
+pub fn partial_finding(m: &Markup, style: &InlineStyle, mat: &Match) -> Finding {
+    let attr = m.kind.class_attr();
+    let inline = decl_compact(style.decls.iter().map(|d| (d.prop.as_str(), d.value.as_str())));
+    let (summary, action, details) = match mat {
+        Match::Superset { def, extra } => (
+            format!(
+                "inline style {inline} contains all of .{} ({}) plus {}",
+                def.name,
+                def.location(),
+                pairs_text(extra)
+            ),
+            format!(
+                "add class \"{}\" to {attr} and reduce the style to {{{}}}",
+                def.name,
+                pairs_text(extra)
+            ),
+            format!(
+                "{}\ncontains every declaration of {} {}\nleftover: {}\n{}",
+                style_text(m, style),
+                format!(".{}", def.name).bold(),
+                format!("({})", def.location()).dimmed(),
+                pairs_text(extra).yellow(),
+                format!("→ use .{} + keep {}", def.name, pairs_text(extra)).green()
+            ),
+        ),
+        Match::Similar { def, shared, sim, missing, extra } => {
+            let pct = (sim * 100.0).round();
+            let total = def.map.len();
+            let missing_t = if missing.is_empty() { "nothing".into() } else { pairs_text(missing) };
+            let extra_t = if extra.is_empty() { "nothing".into() } else { pairs_text(extra) };
+            (
+                format!(
+                    "inline style {inline} matches {shared}/{total} declarations of .{} ({}, {pct}% similar); missing {missing_t}; extra {extra_t}",
+                    def.name,
+                    def.location()
+                ),
+                if extra.is_empty() {
+                    format!(
+                        "remove the style attribute and add class \"{}\" to {attr} (it also sets {missing_t}; check that is wanted)",
+                        def.name
+                    )
+                } else {
+                    format!(
+                        "add class \"{}\" to {attr}, keep only {{{extra_t}}} inline (the class also sets {missing_t})",
+                        def.name
+                    )
+                },
+                format!(
+                    "{}\n≈ {} {} — {shared}/{total} shared ({pct}%)\nmissing: {}  extra: {}\n{}",
+                    style_text(m, style),
+                    format!(".{}", def.name).bold(),
+                    format!("({})", def.location()).dimmed(),
+                    missing_t.yellow(),
+                    extra_t.yellow(),
+                    format!("→ consider .{}", def.name).green()
+                ),
+            )
+        }
+        _ => unreachable!("partial_finding called with an exact/none match"),
+    };
+    Finding {
+        category: Category::Use,
+        sub: "partial",
+        severity: Severity::Warning,
+        locations: vec![Location::new(&m.path, style.line)],
+        summary,
+        action,
+        details,
+        fix: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testutil::*;
+    use crate::fix::apply_to_str;
+
+    const CSS: &str = ".center-text { text-align: center; color: #333 }\n.alert { background: #fee; border: 1px solid red; padding: 12px; border-radius: 6px }\n.right { text-align: right }\n@media (x) { .m { color: blue } }";
+
+    #[test]
+    fn exact_matches_and_fix() {
+        let html = r#"<div class="announcement" style="text-align:center; color:#333">a</div>
+<p style="COLOR: #333 ;  Text-Align : center;">b</p>
+<p style="color: blue">c</p>"#;
+        let p = project(&[("g.css", CSS)], &[("i.html", html)]);
+        let f = run_all(&p);
+        assert_eq!(subs(&f), vec!["use/exact", "use/exact", "move/inline"], "classes in @media are not candidates");
+        let fixes: Vec<_> = f.iter().filter_map(|f| f.fix.as_ref()).collect();
+        let (out, ok) = apply_to_str(html, &fixes);
+        assert_eq!(ok, vec![true, true]);
+        assert!(out.starts_with(r#"<div class="announcement center-text">a</div>"#), "{out}");
+        assert!(out.contains(r#"<p class="center-text">b</p>"#), "{out}");
+    }
+
+    #[test]
+    fn jsx_exact_is_report_only() {
+        let tsx = "<p style={{ textAlign: 'right' }}>x</p>\n<p className=\"right\" style={{ textAlign: 'right' }}/>";
+        let p = project(&[("g.css", CSS)], &[("c.tsx", tsx)]);
+        let f = run_all(&p);
+        assert_eq!(subs(&f), vec!["use/exact", "use/exact"]);
+        assert!(f[0].fix.is_none());
+        assert!(f[0].action.contains("replace the style attribute with className=\"right\""));
+        assert!(f[1].summary.contains("already has"));
+    }
+
+    #[test]
+    fn partial_superset_and_similar() {
+        let html = r#"<p style="text-align: center; color: #333; font-weight: bold">a</p>
+<p style="background:#fee; border:1px solid red; padding:12px">b</p>"#;
+        let p = project(&[("g.css", CSS)], &[("i.html", html)]);
+        let f = run_all(&p);
+        assert_eq!(subs(&f), vec!["use/partial", "use/partial"]);
+        assert!(f[0].summary.contains("contains all of .center-text"));
+        assert!(f[0].action.contains("{font-weight: bold}"));
+        assert!(f[1].summary.contains("3/4 declarations of .alert"));
+        assert!(f[1].summary.contains("missing border-radius: 6px"));
+    }
+
+    #[test]
+    fn dynamic_styles_are_skipped() {
+        let tsx = "<div style={{ width: `${p}%` }}/><div style={{ color: c }}/>";
+        let p = project(&[("g.css", CSS)], &[("c.tsx", tsx)]);
+        assert!(run_all(&p).is_empty());
+    }
+}

@@ -1,0 +1,46 @@
+/* Legacy styles from the old site -- DO NOT ADD MORE */
+
+.card-title {
+  font-size: 18px;
+  color: #111;
+}
+
+.old-alert {
+  background: #fee2e2;
+  border: 1px solid #f87171;
+  padding: 12px;
+  border-radius: 6px;
+}
+
+.legacy-heading {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #111827;
+  margin: 0 0 12px;
+}
+
+.legacy-title {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #111827;
+  margin: 0 0 16px;
+}
+
+.legacy-btn {
+  border: none;
+  border: none;
+  background: transparent;
+  padding: 4px;
+  padding: 6px;
+}
+
+.flex-row {
+  display: flex;
+  gap: 8px;
+}
+
+.text-right {
+  text-align: right;
+}

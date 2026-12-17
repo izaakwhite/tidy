@@ -1,0 +1,32 @@
+// Theme variables and mixins
+$primary: #2563eb;
+$radius: 8px;
+
+// .badge { color: red; }  <- scss line comment, should be ignored
+
+.theme-surface {
+  background: #ffffff;
+  border-radius: $radius;
+  padding: 24px;
+
+  &:hover {
+    background: #f9fafb;
+  }
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 12px;
+}
+
+.theme-accent {
+  color: $primary;
+  color: $primary;
+}
+
+.theme-ok {
+  color: $primary;
+  font-weight: 500;
+}

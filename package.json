@@ -1,0 +1,8 @@
+{
+  "name": "tidy",
+  "private": true,
+  "description": "CSS reusability checker for pre-commit hooks",
+  "scripts": {
+    "tidy": "cargo run --quiet --release --"
+  }
+}
