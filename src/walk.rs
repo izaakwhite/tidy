@@ -1,5 +1,3 @@
-//! File discovery (respects .gitignore) and path helpers.
-
 use crate::css::Syntax;
 use crate::markup::MarkupKind;
 use ignore::WalkBuilder;
@@ -7,7 +5,6 @@ use ignore::overrides::OverrideBuilder;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// Directories that are never scanned, gitignored or not.
 pub const ALWAYS_SKIP: &[&str] = &["node_modules", "dist", "build", "target", ".git"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,15 +20,10 @@ pub fn classify(path: &Path) -> Option<Kind> {
         .or_else(|| MarkupKind::from_ext(ext).map(Kind::Markup))
 }
 
-/// Absolute path without touching the filesystem (no `\\?\` prefixes).
 pub fn absolute(p: &Path) -> PathBuf {
     std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-/// Comparison key: real path (symlinks, `..` and Windows 8.3 short names such as
-/// `RUNNER~1` resolved) when the path exists, else absolute; `/`-separated and
-/// case-folded on Windows. Without resolving, git's long paths and a short or
-/// symlinked cwd never compare equal (e.g. macOS `/var` vs `/private/var`).
 pub fn key(p: &Path) -> String {
     let real = std::fs::canonicalize(p).map(strip_verbatim).unwrap_or_else(|_| absolute(p));
     let s = real.to_string_lossy().replace('\\', "/");
@@ -39,8 +31,6 @@ pub fn key(p: &Path) -> String {
     if cfg!(windows) { s.to_lowercase() } else { s }
 }
 
-/// `canonicalize` on Windows returns `\\?\C:\...` / `\\?\UNC\server\share\...`;
-/// turn those back into ordinary paths so they compare with everything else.
 fn strip_verbatim(p: PathBuf) -> PathBuf {
     let s = p.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
@@ -52,20 +42,16 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
     }
 }
 
-/// Is `path` equal to or inside `dir` (both given as [`key`]s)?
 pub fn key_within(path: &str, dir: &str) -> bool {
     path == dir || (path.starts_with(dir) && path[dir.len()..].starts_with('/'))
 }
 
-/// Display path: relative to the current directory when possible, `/`-separated.
 pub fn rel(path: &Path) -> String {
     let abs = absolute(path);
     let real = |p: &Path| std::fs::canonicalize(p).map(strip_verbatim).ok();
     let shown = std::env::current_dir()
         .ok()
         .and_then(|cwd| {
-            // Plain prefix first; then real paths, so a short (8.3) or symlinked
-            // cwd still matches the long paths git reports.
             abs.strip_prefix(&cwd).ok().map(Path::to_path_buf).or_else(|| {
                 let (p, c) = (real(&abs)?, real(&cwd)?);
                 p.strip_prefix(&c).ok().map(Path::to_path_buf)
@@ -75,7 +61,6 @@ pub fn rel(path: &Path) -> String {
     shown.to_string_lossy().replace('\\', "/")
 }
 
-/// Collect stylesheets and markup files under `roots` (files are taken as-is).
 pub fn walk(roots: &[PathBuf], excludes: &[String]) -> Result<Vec<(PathBuf, Kind)>, String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();

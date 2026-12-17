@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// Builds the npm packages from release archives.
-//
-//   node npm/build-packages.mjs <version> <dist-dir> <out-dir>
-//
-// <dist-dir> holds the release archives (tidy-v<version>-<target>.tar.gz / .zip).
-// Writes one platform package per target plus the main @izaakwhite/tidy package
-// into <out-dir>, each ready for `npm publish`.
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -46,7 +39,6 @@ for (const t of targets) {
   fs.mkdirSync(tmp, { recursive: true });
 
   if (t.ext === "zip") {
-    // unzip on Linux/macOS CI; bsdtar (Windows tar.exe) reads zips too.
     try {
       execFileSync("unzip", ["-q", archive, "-d", tmp], { stdio: "ignore" });
     } catch {
@@ -80,7 +72,6 @@ for (const t of targets) {
   console.log(`built ${name}@${ver}`);
 }
 
-// Main package
 const mainSrc = path.join(here, "tidy");
 const mainOut = path.join(outDir, "tidy");
 fs.cpSync(mainSrc, mainOut, { recursive: true });

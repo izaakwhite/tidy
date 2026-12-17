@@ -1,14 +1,7 @@
-//! A small, forgiving CSS / SCSS / Less parser built on brace matching.
-//!
-//! It is deliberately not a spec-compliant parser: it only needs to recover
-//! selectors, their at-rule context and their declarations (with accurate line
-//! numbers) so the checks can compare them.
-
 use regex::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-/// Stylesheet dialect. Only affects comment handling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Syntax {
     Css,
@@ -28,7 +21,6 @@ impl Syntax {
         }
     }
 
-    /// Whether `//` starts a line comment in this dialect.
     fn line_comments(self) -> bool {
         !matches!(self, Syntax::Css)
     }
@@ -36,30 +28,22 @@ impl Syntax {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decl {
-    /// Lower-cased property name.
     pub prop: String,
-    /// Normalised value (see [`normalize_value`]).
     pub value: String,
     pub line: usize,
-    /// Byte span of the trimmed `prop: value` text in the file. `(0, 0)` for
-    /// inline styles, which are located by their attribute's span instead.
     pub span: (usize, usize),
 }
 
 #[derive(Debug, Clone)]
 pub struct Rule {
-    /// Normalised selector list, e.g. `.a > .b, .c`.
     pub selector: String,
-    /// Enclosing conditional at-rules, e.g. `@media (max-width: 600px)`.
     pub context: String,
     pub decls: Vec<Decl>,
     pub file: PathBuf,
     pub line: usize,
-    /// Byte span of the selector prelude in the file.
     pub span: (usize, usize),
 }
 
-/// Replace comments with spaces, preserving byte offsets and newlines.
 pub fn strip_comments(src: &str, line_comments: bool) -> String {
     let b = src.as_bytes();
     let mut out = b.to_vec();
@@ -109,12 +93,9 @@ pub fn strip_comments(src: &str, line_comments: bool) -> String {
             _ => i += 1,
         }
     }
-    // Every byte of a multi-byte char inside a comment became a space and the
-    // comment delimiters are ASCII, so the result is still valid UTF-8.
     String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
-/// Maps byte offsets to 1-based line numbers.
 pub struct LineIndex(Vec<usize>);
 
 impl LineIndex {
@@ -137,13 +118,10 @@ static CLOSE_PAREN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+\)").unwr
 static PROP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(--[\w-]+|-?[a-zA-Z][a-zA-Z0-9-]*)$").unwrap());
 
-/// Collapse runs of whitespace to one space and trim.
 pub fn collapse_ws(s: &str) -> String {
     WS.replace_all(s.trim(), " ").into_owned()
 }
 
-/// Normalise a declaration value: trimmed, collapsed whitespace, lower-case
-/// hex colours, canonical ` !important` and comma/paren spacing.
 pub fn normalize_value(v: &str) -> String {
     let v = collapse_ws(v);
     let v = IMPORTANT.replace_all(&v, " !important");
@@ -154,8 +132,6 @@ pub fn normalize_value(v: &str) -> String {
     v.trim().to_string()
 }
 
-/// Normalise a single (comma-free) selector: collapsed whitespace and
-/// ` > `, ` + `, ` ~ ` combinator spacing (outside brackets / parens).
 pub fn normalize_selector(sel: &str) -> String {
     let mut out = String::with_capacity(sel.len());
     let mut depth = 0i32;
@@ -190,7 +166,6 @@ pub fn normalize_selector(sel: &str) -> String {
     collapse_ws(&out)
 }
 
-/// Split at top-level occurrences of `sep` (outside quotes, (), [] and {}).
 pub fn split_top_level(s: &str, sep: char) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0i32;
@@ -223,8 +198,6 @@ pub fn split_top_level(s: &str, sep: char) -> Vec<&str> {
     parts
 }
 
-/// Parse one `prop: value` declaration. Returns `None` for things that are
-/// not plain declarations (SCSS `$vars`, `@include`, Less mixin calls, ...).
 pub fn parse_decl(text: &str, line: usize) -> Option<Decl> {
     let t = text.trim();
     if t.is_empty() || t.starts_with(['$', '@', '%', '+', '&', '.', '#']) {
@@ -247,7 +220,6 @@ pub fn parse_decl(text: &str, line: usize) -> Option<Decl> {
     Some(Decl { prop, value, line, span: (0, 0) })
 }
 
-/// Parse a `;`-separated declaration list such as a `style=""` attribute.
 pub fn parse_decl_list(text: &str, line: usize) -> Vec<Decl> {
     split_top_level(text, ';')
         .into_iter()
@@ -255,14 +227,10 @@ pub fn parse_decl_list(text: &str, line: usize) -> Vec<Decl> {
         .collect()
 }
 
-/// Parse a stylesheet. `base_line` is the line number of the first byte of
-/// `src` in `file` (1 for whole files, >1 for `<style>` blocks).
 pub fn parse(src: &str, file: &Path, base_line: usize, syntax: Syntax) -> Vec<Rule> {
     parse_at(src, file, base_line, 0, syntax)
 }
 
-/// [`parse`] for a slice starting at byte `base_offset` of `file` (a `<style>`
-/// block), so recorded spans are offsets into the whole file.
 pub fn parse_at(src: &str, file: &Path, base_line: usize, base_offset: usize, syntax: Syntax) -> Vec<Rule> {
     let clean = strip_comments(src, syntax.line_comments());
     let parser = Parser {
@@ -294,14 +262,12 @@ impl Parser<'_> {
         self.base_line + self.lines.line(offset) - 1
     }
 
-    /// Offset of the first non-whitespace byte in `from..to` (or `to`).
     fn skip_ws(&self, from: usize, to: usize) -> usize {
         (from..to)
             .find(|&i| !self.bytes[i].is_ascii_whitespace())
             .unwrap_or(to)
     }
 
-    /// Find the `}` matching the `{` at `open`, or `end` if unclosed.
     fn matching(&self, open: usize, end: usize) -> usize {
         let mut depth = 0usize;
         let mut quote: Option<u8> = None;
@@ -342,8 +308,6 @@ impl Parser<'_> {
         Some(d)
     }
 
-    /// Scan `start..end`. Nested rules are pushed to `out`; declarations found
-    /// directly at this level are returned (only when inside a rule).
     fn block(
         &self,
         start: usize,
@@ -375,7 +339,6 @@ impl Parser<'_> {
                 b'(' => paren += 1,
                 b')' => paren = (paren - 1).max(0),
                 b'#' if self.bytes.get(i + 1) == Some(&b'{') => {
-                    // SCSS interpolation `#{...}` - not a block.
                     i = self.matching(i + 1, end) + 1;
                     continue;
                 }
@@ -451,11 +414,8 @@ impl Parser<'_> {
                 }
                 out.extend(inner_out);
             }
-            // @keyframes, @font-face, @mixin, @function, @include {...}, @if,
-            // @each, @page ... are skipped.
             return;
         }
-        // SCSS nested properties (`font: { family: x }`) are not supported.
         if prelude.ends_with(':') {
             return;
         }
@@ -487,8 +447,6 @@ impl Parser<'_> {
     }
 }
 
-/// Combine SCSS parent and child selectors (`&` is replaced by the parent,
-/// otherwise the child becomes a descendant).
 fn combine(parents: &[String], children: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for p in parents {
@@ -577,7 +535,7 @@ mod tests {
                 (".card", "@media (min-width: 1px)"),
             ]
         );
-        assert_eq!(r[0].decls.len(), 1); // $var and @include skipped
+        assert_eq!(r[0].decls.len(), 1);
         assert_eq!(r[1].line, 5);
     }
 

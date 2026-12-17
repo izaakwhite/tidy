@@ -1,5 +1,3 @@
-//! Minimal git integration for pre-commit use.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -16,14 +14,12 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Root of the work tree containing `dir`, if any.
 pub fn toplevel(dir: &Path) -> Option<PathBuf> {
     let out = git(dir, &["rev-parse", "--show-toplevel"]).ok()?;
     let p = out.trim();
     (!p.is_empty()).then(|| PathBuf::from(p))
 }
 
-/// Files staged for commit (added, copied, modified, renamed), as absolute paths.
 pub fn staged_files(root: &Path) -> Result<Vec<PathBuf>, String> {
     let out = git(
         root,
@@ -36,7 +32,6 @@ pub fn staged_files(root: &Path) -> Result<Vec<PathBuf>, String> {
         .collect())
 }
 
-/// Whether `file` has changes in the work tree that are not staged.
 pub fn has_unstaged(root: &Path, file: &Path) -> Result<bool, String> {
     let status = Command::new("git")
         .arg("-C")
@@ -52,7 +47,6 @@ pub fn has_unstaged(root: &Path, file: &Path) -> Result<bool, String> {
     }
 }
 
-/// Stage `file` (after tidy fixed it).
 pub fn add(root: &Path, file: &Path) -> Result<(), String> {
     let f = file.to_string_lossy();
     git(root, &["add", "--", &f]).map(|_| ()).map_err(|e| format!("git add {f}: {e}"))

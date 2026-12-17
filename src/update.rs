@@ -1,10 +1,3 @@
-//! `--update`: replace the running binary with the latest GitHub release.
-//!
-//! This is the only code path that touches the network, and it does so through
-//! the system's own tools (`curl`, else PowerShell on Windows or `wget`
-//! elsewhere), so tidy itself carries no HTTP or TLS stack. Archives are
-//! checked against the release's `.sha256` file before anything is replaced.
-
 use colored::Colorize;
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -16,45 +9,32 @@ use std::sync::LazyLock;
 const REPO_URL: &str = "https://github.com/izaakwhite/tidy";
 const LATEST_URL: &str = "https://github.com/izaakwhite/tidy/releases/latest";
 const RELEASES_URL: &str = "https://github.com/izaakwhite/tidy/releases";
-/// Target triple this binary was built for (set by `build.rs`).
 pub const TARGET: &str = env!("TIDY_TARGET");
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
-
-// ------------------------------------------------------------------ pure helpers
 
 static VERSION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$").unwrap());
 
-/// `(major, minor, patch)` of a strict `X.Y.Z` version (no `v`, no suffix).
 pub fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
     let c = VERSION.captures(v)?;
     Some((c[1].parse().ok()?, c[2].parse().ok()?, c[3].parse().ok()?))
 }
 
-/// Whether `latest` is newer than `current`.
 pub fn is_newer(current: &str, latest: &str) -> bool {
     matches!((parse_version(current), parse_version(latest)), (Some(c), Some(l)) if l > c)
 }
 
-/// The version from the URL `/releases/latest` redirects to
-/// (`…/releases/tag/v1.2.3`), validated strictly so it is safe to put in a
-/// path or URL.
 pub fn version_from_url(url: &str) -> Option<String> {
     let tag = url.trim().strip_prefix(RELEASES_URL)?.strip_prefix("/tag/")?;
     let v = tag.strip_prefix('v')?;
     parse_version(v).map(|_| v.to_string())
 }
 
-/// Release archive name, as the release workflow packages it:
-/// `tidy-v0.2.0-x86_64-pc-windows-msvc.zip`.
 pub fn asset_name(version: &str, target: &str) -> String {
     let ext = if target.contains("windows") { "zip" } else { "tar.gz" };
     format!("tidy-v{version}-{target}.{ext}")
 }
 
-/// The expected digest for `name` from a `sha256sum` / `shasum -a 256` file
-/// (`<hex>  <name>`, or `<hex> *<name>` in binary mode). A lone hash on one
-/// line is accepted too.
 pub fn parse_sha256(text: &str, name: &str) -> Option<String> {
     let is_hex = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
     let mut lone = None;
@@ -78,16 +58,12 @@ pub fn parse_sha256(text: &str, name: &str) -> Option<String> {
     lone
 }
 
-/// Whether `exe` was installed by npm / yarn / pnpm.
 pub fn npm_installed(exe: &Path) -> bool {
-    // Split on both separators: a Windows-style path must be recognised on any OS
-    // (and Path::components only splits on '/' off Windows).
     exe.to_string_lossy()
         .split(['/', '\\'])
         .any(|c| c.eq_ignore_ascii_case("node_modules"))
 }
 
-/// Whether `exe` lives in cargo's bin directory (installed with `cargo install`).
 pub fn cargo_installed(exe: &Path, cargo_home: Option<&Path>, home: Option<&Path>) -> bool {
     let dirs = [cargo_home.map(|c| c.join("bin")), home.map(|h| h.join(".cargo").join("bin"))];
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
@@ -95,9 +71,6 @@ pub fn cargo_installed(exe: &Path, cargo_home: Option<&Path>, home: Option<&Path
     dirs.iter().flatten().any(|d| canon(d) == parent)
 }
 
-// ------------------------------------------------------------------ tools
-
-/// A program on `PATH`, honouring the Windows executable suffix.
 fn find_program(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
@@ -147,8 +120,6 @@ fn run_tool(mut cmd: Command, what: &str) -> Result<String, String> {
 
 const CURL_SAFE: &[&str] = &["--proto", "=https", "--tlsv1.2", "--retry", "2", "--connect-timeout", "15"];
 
-/// PowerShell reads its inputs from environment variables, so nothing is
-/// interpolated into the script text.
 const PS_PRELUDE: &str = "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; \
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; ";
 
@@ -159,7 +130,6 @@ fn powershell(p: &Path, script: &str) -> Command {
 }
 
 impl Fetcher {
-    /// The URL `/releases/latest` redirects to.
     fn latest_url(&self) -> Result<String, String> {
         let what = "could not look up the latest release";
         match self {
@@ -182,8 +152,6 @@ impl Fetcher {
                 run_tool(cmd, what)
             }
             Fetcher::Wget(p) => {
-                // wget prints the response headers (with each redirect's
-                // Location) on stderr; the last tag URL is the answer.
                 let out = Command::new(p)
                     .args(["-S", "--spider", "--max-redirect=5", "-T", "30", LATEST_URL])
                     .stdin(Stdio::null())
@@ -202,7 +170,6 @@ impl Fetcher {
         }
     }
 
-    /// Download `url` to `dest`.
     fn download(&self, url: &str, dest: &Path, progress: bool) -> Result<(), String> {
         let what = format!("could not download {url}");
         let cmd = match self {
@@ -234,9 +201,6 @@ impl Fetcher {
     }
 }
 
-// ------------------------------------------------------------------ update
-
-/// A temporary directory removed on drop, also when the update fails.
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -261,7 +225,6 @@ fn sha256_hex(path: &Path) -> Result<String, String> {
     Ok(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Check for (and unless `check_only`, install) the latest release.
 pub fn run(check_only: bool) -> Result<(), String> {
     let exe = std::env::current_exe().ok();
     if exe.as_deref().is_some_and(npm_installed) {
@@ -292,7 +255,6 @@ pub fn run(check_only: bool) -> Result<(), String> {
         }
     }
 
-    // On Windows prefer the bundled bsdtar (reads zip) over e.g. Git's GNU tar.
     let system_tar = std::env::var_os("SystemRoot")
         .map(|r| PathBuf::from(r).join("System32").join("tar.exe"))
         .filter(|p| cfg!(windows) && p.is_file());
@@ -390,7 +352,6 @@ mod tests {
     fn sha256_files() {
         let h = "a".repeat(64);
         let name = "tidy-v0.2.0-x86_64-unknown-linux-gnu.tar.gz";
-        // sha256sum and `shasum -a 256` output, text and binary mode.
         assert_eq!(parse_sha256(&format!("{h}  {name}\n"), name), Some(h.clone()));
         assert_eq!(parse_sha256(&format!("{h} *{name}\n"), name), Some(h.clone()));
         assert_eq!(parse_sha256(&format!("{}  dist/{name}", h.to_uppercase()), name), Some(h.clone()));

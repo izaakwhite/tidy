@@ -1,6 +1,3 @@
-//! Boxed, rustc-style diagnostics: one box per finding, with the offending
-//! source shown in context and the exact span underlined.
-
 use crate::checks::{Category, Finding, Location, Severity};
 use crate::report::State;
 use crate::walk::rel;
@@ -13,21 +10,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-/// Widest box drawn, even on very wide terminals.
 pub const MAX_WIDTH: usize = 120;
-/// Narrowest box drawn, even on very narrow terminals.
 const MIN_WIDTH: usize = 40;
-/// Lines of context above and below a highlighted line.
 const CONTEXT: usize = 2;
-/// Snippets per finding before the rest are listed as `path:line`.
 const MAX_SNIPPETS: usize = 3;
-/// Highlighted lines shown for one multi-line span.
 const MAX_SPAN_LINES: usize = 4;
 const TAB: usize = 4;
 
-// ------------------------------------------------------------------ sources
-
-/// One file's text with its line table.
 pub struct SourceFile<'a> {
     text: Cow<'a, str>,
     starts: Vec<usize>,
@@ -44,7 +33,6 @@ impl<'a> SourceFile<'a> {
         self.starts.len()
     }
 
-    /// 1-based line containing byte `offset`.
     fn line_of(&self, offset: usize) -> usize {
         self.starts.partition_point(|&s| s <= offset).max(1)
     }
@@ -53,7 +41,6 @@ impl<'a> SourceFile<'a> {
         self.starts[line - 1]
     }
 
-    /// Line `n` (1-based) without its line terminator.
     fn line(&self, n: usize) -> &str {
         let s = self.start(n);
         let e = self.starts.get(n).map_or(self.text.len(), |&e| e - 1);
@@ -61,8 +48,6 @@ impl<'a> SourceFile<'a> {
     }
 }
 
-/// Source text per file, each read (or handed over) once, with cached line
-/// tables. Files not added up front are read from disk on first use.
 #[derive(Default)]
 pub struct Sources<'a> {
     files: RefCell<HashMap<PathBuf, Option<Rc<SourceFile<'a>>>>>,
@@ -84,9 +69,6 @@ impl<'a> Sources<'a> {
     }
 }
 
-// ------------------------------------------------------------------ text
-
-/// Read one escape sequence (the `\x1b` is already consumed) into `esc`.
 fn read_escape(chars: &mut impl Iterator<Item = char>, esc: &mut String) {
     esc.push('\x1b');
     for c in chars {
@@ -97,7 +79,6 @@ fn read_escape(chars: &mut impl Iterator<Item = char>, esc: &mut String) {
     }
 }
 
-/// `s` without ANSI escape sequences.
 pub fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
@@ -111,7 +92,6 @@ pub fn strip_ansi(s: &str) -> String {
     out
 }
 
-/// Terminal cells taken by `s`, ignoring ANSI escapes.
 pub fn visible_width(s: &str) -> usize {
     UnicodeWidthStr::width(strip_ansi(s).as_str())
 }
@@ -125,14 +105,10 @@ fn pad(s: &str, width: usize) -> String {
     format!("{s}{}", " ".repeat(width.saturating_sub(w)))
 }
 
-/// Word-wrap ANSI-styled text to `width` cells. Styling that is active at a
-/// line break is closed at the end of the line and reopened on the next, so
-/// the borders drawn around the lines never pick up a colour.
 pub fn wrap(s: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut lines = Vec::new();
     for para in s.split('\n') {
-        // Words and runs of spaces: (text incl. escapes, visible width, is_space).
         let mut tokens: Vec<(String, usize, bool)> = Vec::new();
         let mut chars = para.chars();
         while let Some(c) = chars.next() {
@@ -154,7 +130,7 @@ pub fn wrap(s: &str, width: usize) -> Vec<String> {
                 _ => tokens.push((c.to_string(), char_width(c), space)),
             }
         }
-        let mut active = String::new(); // SGR codes in effect
+        let mut active = String::new();
         let mut line = String::new();
         let mut line_w = 0;
         let flush = |line: &mut String, line_w: &mut usize, active: &str, lines: &mut Vec<String>| {
@@ -169,7 +145,7 @@ pub fn wrap(s: &str, width: usize) -> Vec<String> {
             line.push_str(active);
             *line_w = 0;
         };
-        let mut indent = true; // leading spaces of a paragraph are kept
+        let mut indent = true;
         for (text, w, space) in tokens {
             if space {
                 if (line_w > 0 || indent) && line_w + w <= width {
@@ -184,7 +160,6 @@ pub fn wrap(s: &str, width: usize) -> Vec<String> {
             if line_w > 0 && line_w + w > width {
                 flush(&mut line, &mut line_w, &active, &mut lines);
             }
-            // Char by char, so over-long words are hard-split.
             let mut it = text.chars();
             while let Some(c) = it.next() {
                 if c == '\x1b' {
@@ -214,7 +189,6 @@ pub fn wrap(s: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// Tab-expanded display text of a source line.
 fn expand(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut col = 0;
@@ -234,7 +208,6 @@ fn expand(line: &str) -> String {
     out
 }
 
-/// Display column of byte `byte` in `line` (after tab expansion).
 fn col_at(line: &str, byte: usize) -> usize {
     let mut b = byte.min(line.len());
     while !line.is_char_boundary(b) {
@@ -243,8 +216,6 @@ fn col_at(line: &str, byte: usize) -> usize {
     UnicodeWidthStr::width(expand(&line[..b]).as_str())
 }
 
-/// The display columns `off .. off + width` of `text`, with `…` marking
-/// content cut off on either side. Output column `k` is text column `off + k`.
 fn window(text: &str, off: usize, width: usize) -> String {
     let total = UnicodeWidthStr::width(text);
     let mut cells: Vec<char> = Vec::new();
@@ -257,7 +228,7 @@ fn window(text: &str, off: usize, width: usize) -> String {
             continue;
         }
         if start < off {
-            cells.extend(std::iter::repeat_n(' ', end - off)); // wide char split by the left edge
+            cells.extend(std::iter::repeat_n(' ', end - off));
             continue;
         }
         if end > off + width {
@@ -268,7 +239,7 @@ fn window(text: &str, off: usize, width: usize) -> String {
     }
     if off > 0 {
         if cells.iter().all(|c| *c == ' ') && !text.trim().is_empty() {
-            cells = vec!['…']; // all content is left of the window
+            cells = vec!['…'];
         } else if !cells.is_empty() {
             cells[0] = '…';
         }
@@ -281,14 +252,10 @@ fn window(text: &str, off: usize, width: usize) -> String {
     cells.into_iter().collect::<String>().trim_end().to_string()
 }
 
-// ------------------------------------------------------------------ colours
-
-/// Category colour (see [`crate::theme`]).
 pub fn color(cat: Category, sev: Severity) -> Color {
     crate::theme::category(cat, sev)
 }
 
-/// Box width: the terminal width (else `COLUMNS`, else 100), capped at 120.
 pub fn box_width() -> usize {
     let term = comfy_table::Table::new().width().map(usize::from).or_else(|| {
         std::env::var("COLUMNS").ok().and_then(|c| c.trim().parse::<usize>().ok()).filter(|&c| c > 0)
@@ -296,18 +263,12 @@ pub fn box_width() -> usize {
     term.unwrap_or(100).clamp(MIN_WIDTH, MAX_WIDTH)
 }
 
-// ------------------------------------------------------------------ snippets
-
-/// One underlined region on one source line.
 struct Mark {
     line: usize,
-    /// Display columns `start..end` in the expanded line.
     cols: (usize, usize),
-    /// Printed after the carets (only on a span's last line).
     label: String,
 }
 
-/// Marks for a location: one per highlighted line, capped.
 fn marks(src: &SourceFile, loc: &Location) -> Vec<Mark> {
     let n = src.lines();
     let Some((s, e)) = loc.span.filter(|&(s, e)| e > s && e <= src.text.len()) else {
@@ -333,7 +294,6 @@ fn marks(src: &SourceFile, loc: &Location) -> Vec<Mark> {
         .collect()
 }
 
-/// Nearby locations in one file, rendered as one snippet.
 struct Group<'l> {
     file: &'l Path,
     locs: Vec<&'l Location>,
@@ -346,8 +306,6 @@ fn first_line(l: &Location, src: Option<&SourceFile>) -> usize {
     }
 }
 
-/// Group locations by file (in first-appearance order), merging those whose
-/// context windows touch.
 fn group<'l>(locs: &[&'l Location], sources: &Sources) -> Vec<Group<'l>> {
     let mut files: Vec<&Path> = Vec::new();
     for l in locs {
@@ -385,8 +343,6 @@ fn loc_ref(l: &Location) -> String {
     format!("{}:{}", rel(&l.file), l.line)
 }
 
-/// One snippet: a dim `path:line:col` header, then numbered source lines with
-/// the marked lines bold and carets under each marked span.
 fn snippet(g: &Group, sources: &Sources, width: usize, col: Color) -> Vec<String> {
     let header_only = || vec![format!("  {}", loc_ref(g.locs[0])).dimmed().to_string()];
     let Some(src) = sources.get(g.file) else { return header_only() };
@@ -404,7 +360,6 @@ fn snippet(g: &Group, sources: &Sources, width: usize, col: Color) -> Vec<String
         .collect();
     shown.sort_unstable();
     shown.dedup();
-    // Blank context lines at the edges add nothing.
     while shown.first().is_some_and(|&l| !marked(l) && src.line(l).trim().is_empty()) {
         shown.remove(0);
     }
@@ -414,8 +369,6 @@ fn snippet(g: &Group, sources: &Sources, width: usize, col: Color) -> Vec<String
 
     let gw = shown.last().map_or(1, |l| l.to_string().len());
     let avail = width.saturating_sub(gw + 5).max(8);
-    // One horizontal offset per snippet keeps the columns aligned; it is
-    // chosen so the first mark is visible, shifting no further than needed.
     let (s0, e0) = ms[0].cols;
     let off = if e0 <= avail { 0 } else { s0.saturating_sub((avail / 4).min(8)).min(e0 + 2 - avail) };
     let bar = "│".dimmed();
@@ -441,8 +394,6 @@ fn snippet(g: &Group, sources: &Sources, width: usize, col: Color) -> Vec<String
             if lw > 0 && lw <= room {
                 let _ = write!(row, " {}", m.label.color(col));
             } else if lw > 0 {
-                // No room after the carets: put the label on its own row,
-                // under the start of the span (or as far right as it fits).
                 let at = s.min(avail.saturating_sub(lw));
                 below = Some(format!("{}{}", " ".repeat(at), window(&m.label, 0, avail - at).color(col)));
             }
@@ -455,9 +406,6 @@ fn snippet(g: &Group, sources: &Sources, width: usize, col: Color) -> Vec<String
     out
 }
 
-// ------------------------------------------------------------------ box
-
-/// Render one finding as a box `width` cells wide.
 pub fn render(f: &Finding, state: State, sources: &Sources, width: usize) -> String {
     let width = width.max(MIN_WIDTH);
     let inner = width - 4;
@@ -514,7 +462,6 @@ pub fn render(f: &Finding, state: State, sources: &Sources, width: usize) -> Str
     }
     body.extend(hint);
 
-    // ╭─ TITLE ───── badge ─╮
     let title = format!("{} › {}", f.category.label(), f.sub).color(col).bold().to_string();
     let badge = match f.severity {
         Severity::Error => "error".red().bold().to_string(),
@@ -542,14 +489,12 @@ mod tests {
         s
     }
 
-    /// Every line of a box is exactly `width` cells.
     fn assert_aligned(out: &str, width: usize) {
         for l in out.lines() {
             assert_eq!(visible_width(l), width, "misaligned line: {l:?}\n{out}");
         }
     }
 
-    /// The column (in cells) where `needle` starts in `line`.
     fn cell_col(line: &str, needle: &str) -> usize {
         let plain = strip_ansi(line);
         UnicodeWidthStr::width(&plain[..plain.find(needle).unwrap()])
@@ -570,7 +515,6 @@ mod tests {
         assert!(out.contains(".container sets margin twice (0 then 10px)"));
         assert!(out.contains("g.css:3:3"), "{out}");
         let lines: Vec<&str> = out.lines().collect();
-        // Both declarations share one snippet, each with its own carets.
         let l3 = lines.iter().position(|l| l.contains("3 │   margin: 0;")).unwrap();
         assert_eq!(cell_col(lines[l3 + 1], "^"), cell_col(lines[l3], "margin"));
         assert!(lines[l3 + 1].contains(" ^^^^^^^^^ overridden"), "{}", lines[l3 + 1]);
@@ -630,7 +574,6 @@ mod tests {
     fn wrap_window_and_width_helpers() {
         assert_eq!(wrap("aaa bbb ccc", 7), vec!["aaa bbb", "ccc"]);
         assert_eq!(wrap("  aa bb", 5), vec!["  aa", "bb"]);
-        // Styling open at a break is closed and reopened.
         assert_eq!(wrap("\x1b[32maaa bbb\x1b[0m", 3), vec!["\x1b[32maaa\x1b[0m", "\x1b[32mbbb\x1b[0m"]);
         assert_eq!(window("abcdefghij", 0, 5), "abcd…");
         assert_eq!(window("abcdefghij", 3, 4), "…ef…");

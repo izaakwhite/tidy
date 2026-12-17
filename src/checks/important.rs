@@ -1,11 +1,3 @@
-//! `move/important`: a "style fight". A stylesheet rule uses `!important` to
-//! beat an inline style on the same element (or an inline `!important` beats
-//! a class rule). The style for that property is split across two places and
-//! should live in one.
-//!
-//! `!important` on its own is never flagged (utilities, resets, third-party
-//! overrides): only when it fights an inline style over the same property.
-
 use super::use_::style_loc;
 use super::{Category, Finding, Location, Project, Severity};
 use crate::css::{self, Decl, Rule};
@@ -17,15 +9,11 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::LazyLock;
 
-/// Offset for escaped selector characters, see [`target`].
 const ESCAPED: u32 = 0xF0000;
 static CLASS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\.(-?[A-Za-z_\u{F0000}-\u{FFFFD}][\w\u{F0000}-\u{FFFFD}-]*)").unwrap());
 static TYPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([A-Za-z][\w-]*)").unwrap());
 static PSEUDO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"::?[A-Za-z-]+").unwrap());
-/// Class names reaching an element through an expression: string literals,
-/// CSS-module member access (`styles.title`, `styles['title']`), Svelte
-/// `class:name`.
 static EXPR_CLASS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"["'`]([^"'`$]*)["'`]|\b(?:styles|classes|css)\s*(?:\.\s*([A-Za-z_][\w-]*)|\[\s*["']([^"']+)["']\s*\])|\bclass:([A-Za-z_][\w-]*)"#)
         .unwrap()
@@ -33,25 +21,16 @@ static EXPR_CLASS: LazyLock<Regex> = LazyLock::new(|| {
 static CLASS_EXPR_ATTR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:^|[\s])(?:className|class|:class|v-bind:class|\[class\])\s*=\s*"#).unwrap());
 
-/// The last compound of one (comma-free) selector, reduced to what matters
-/// for matching an element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
-    /// Classes the element must carry (at least one).
     pub classes: Vec<String>,
-    /// Required element name, e.g. `div` in `div.title`.
     pub tag: Option<String>,
-    /// Pseudo-classes such as `:hover`: the rule applies only in that state.
     pub states: Vec<String>,
-    /// Whether ancestors / siblings are involved (`.card .title`).
     pub contextual: bool,
 }
 
-/// Parse the element-matching part of `sel`. `None` when the last compound
-/// has no class or targets a pseudo-element (a different box).
 pub fn target(sel: &str) -> Option<Target> {
     let sel = css::normalize_selector(sel);
-    // Last compound: split on top-level whitespace (combinators are spaced).
     let mut depth = 0i32;
     let mut start = 0;
     for (i, ch) in sel.char_indices() {
@@ -66,9 +45,6 @@ pub fn target(sel: &str) -> Option<Target> {
     if matches!(last, ">" | "+" | "~") || last.is_empty() {
         return None;
     }
-    // Drop `(...)` arguments and `[...]` attribute tests. Escaped characters
-    // (`.md\:p-4`) are parked in a private-use range so `:` and friends stay
-    // part of the class name.
     let mut flat = String::new();
     let mut depth = 0i32;
     let mut chars = last.chars();
@@ -119,7 +95,6 @@ impl Target {
     }
 }
 
-/// A class rule declaration, with the selector entry that targets elements.
 struct RuleDecl<'a> {
     rule: &'a Rule,
     decl: &'a Decl,
@@ -148,7 +123,6 @@ fn rule_decls(rules: &[Rule]) -> Vec<RuleDecl<'_>> {
     out
 }
 
-/// Location of a rule declaration, underlining `!important` when present.
 fn decl_loc(project: &Project, rd: &RuleDecl, label: &str) -> Location {
     let (s, e) = rd.decl.span;
     let span = project
@@ -187,7 +161,6 @@ fn fix_into(rd: &RuleDecl) -> String {
     }
 }
 
-/// `.title { color: red !important }`
 fn rule_text(rd: &RuleDecl) -> String {
     format!("{} {{ {}: {} }}", rd.selector, rd.decl.prop, rd.decl.value)
 }
@@ -212,7 +185,6 @@ fn finding(locations: Vec<Location>, summary: String, action: String, message: S
     }
 }
 
-/// Rule `!important` beating an inline style on an element with the class.
 fn rule_beats_inline(project: &Project, m: &Markup, style: &InlineStyle, rd: &RuleDecl, weak: bool) -> Finding {
     let prop = rd.decl.prop.as_str();
     let (short, mut notes) = caveats(rd);
@@ -250,7 +222,6 @@ fn rule_beats_inline(project: &Project, m: &Markup, style: &InlineStyle, rd: &Ru
     finding(locations, summary, action, message, notes, hint)
 }
 
-/// Inline `!important` beating a class rule on the same element.
 fn inline_beats_rule(project: &Project, m: &Markup, style: &InlineStyle, d: &Decl, rd: &RuleDecl) -> Finding {
     let prop = d.prop.as_str();
     let (short, notes) = caveats(rd);
@@ -281,9 +252,6 @@ fn inline_beats_rule(project: &Project, m: &Markup, style: &InlineStyle, d: &Dec
     )
 }
 
-/// Class names that reach the tag around `pos` through an expression
-/// (`className={cx('a', x && 'b')}`, `styles.a`, `:class="['a']"`,
-/// `class:a`), which plain class-attribute association cannot see.
 fn expression_classes(src: &str, pos: usize) -> Vec<String> {
     let Some(tag) = markup::enclosing_tag(src, pos) else { return Vec::new() };
     let text = &src[tag.span.0..tag.span.1];
@@ -318,8 +286,6 @@ fn expression_classes(src: &str, pos: usize) -> Vec<String> {
 pub fn fights(project: &Project) -> Vec<Finding> {
     let decls = rule_decls(&project.rules);
     let mut out = Vec::new();
-    // Rule declarations already reported against a specific element, so the
-    // rule-only signal does not repeat them.
     let mut reported: HashSet<(&Path, (usize, usize))> = HashSet::new();
     let mut weak = Vec::new();
     for m in &project.markups {
@@ -358,8 +324,6 @@ pub fn fights(project: &Project) -> Vec<Finding> {
             }
         }
     }
-    // Rule-only signal: one finding per !important declaration not already
-    // reported against an element.
     for (m, style, rd) in weak {
         if reported.insert((rd.rule.file.as_path(), rd.decl.span)) {
             out.push(rule_beats_inline(project, m, style, rd, true));
@@ -449,7 +413,6 @@ mod tests {
         let tsx = "<h2 className={cx('banner', on && 'x')} style={{ color: 'blue' }}/>\n<h2 className={cx('banner')} style={{ color: 'green' }}/>\n<h1 className={styles.title} style={{ color: 'blue' }}/>\n<h1 className=\"title\" style={{ color: 'blue' }}/>";
         let f = fights_in(css, tsx);
         let s: Vec<(&str, usize)> = f.iter().map(|f| (f.locations[0].file.to_str().unwrap(), f.locations[0].line)).collect();
-        // .banner once (rule-first), .title only via the same-element finding.
         assert_eq!(s, vec![("c.tsx", 4), ("f.css", 1)]);
         assert!(f[1].summary.contains("through an expression"));
         assert!(f[1].summary.contains("c.tsx:1"));

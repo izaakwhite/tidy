@@ -64,21 +64,17 @@ const AFTER_HELP: &str = "\
 
 tidy checks CSS reusability only - pair it with your own linter/formatter.";
 
-/// tidy - find duplicated / excessive CSS and inline styles that should reuse classes.
 #[derive(Parser, Debug)]
 #[command(name = "tidy", version, about, after_help = AFTER_HELP)]
 pub struct Cli {
-    /// Files or directories to scan. Given files limit what is *reported*;
-    /// the whole repository is still indexed for cross-file matches.
-    #[arg(value_name = "PATH", default_value = ".")]
+    #[arg(value_name = "PATH", default_value = ".", help = "Files or directories to scan. Given files limit what is *reported*; the whole repository is still indexed for cross-file matches")]
     pub paths: Vec<PathBuf>,
 
-    /// Report only; never rewrite files (with --update: only check)
-    #[arg(short = 'n', long)]
+    #[arg(short = 'n', long, help = "Report only; never rewrite files (with --update: only check)")]
     pub dry: bool,
 
-    /// "Should move" checks [subs: inline, style-block, important]
     #[arg(
+        help = "\"Should move\" checks [subs: inline, style-block, important]",
         short = 'm', long = "move", value_name = "SUBS",
         num_args = 0..=1, require_equals = true, value_delimiter = ',',
         default_missing_value = "all",
@@ -87,8 +83,8 @@ pub struct Cli {
     )]
     pub move_: Option<Vec<String>>,
 
-    /// "Should use" checks [subs: exact, partial]
     #[arg(
+        help = "\"Should use\" checks [subs: exact, partial]",
         short = 'u', long = "use", value_name = "SUBS",
         num_args = 0..=1, require_equals = true, value_delimiter = ',',
         default_missing_value = "all",
@@ -97,8 +93,8 @@ pub struct Cli {
     )]
     pub use_: Option<Vec<String>>,
 
-    /// Duplicate styling checks [subs: classes, selectors, blocks, props, partial, conflict]
     #[arg(
+        help = "Duplicate styling checks [subs: classes, selectors, blocks, props, partial, conflict]",
         short = 'd', long = "duplicate", value_name = "SUBS",
         num_args = 0..=1, require_equals = true, value_delimiter = ',',
         default_missing_value = "all",
@@ -107,16 +103,13 @@ pub struct Cli {
     )]
     pub dup: Option<Vec<String>>,
 
-    /// Similarity ratio (0-1, Jaccard) required for partial matches
-    #[arg(short = 'r', long, value_name = "0-1", default_value_t = 0.75, value_parser = parse_threshold)]
+    #[arg(short = 'r', long, value_name = "0-1", default_value_t = 0.75, value_parser = parse_threshold, help = "Similarity ratio (0-1, Jaccard) required for partial matches")]
     pub threshold: f64,
 
-    /// Minimum declarations for duplicate blocks / partial matches
-    #[arg(short = 'k', long = "min-decls", value_name = "N", default_value_t = 2)]
+    #[arg(short = 'k', long = "min-decls", value_name = "N", default_value_t = 2, help = "Minimum declarations for duplicate blocks / partial matches")]
     pub min_decls: usize,
 
-    /// MUI theme spacing unit in px: sx `p: 2` means 2 x PX
-    #[arg(long = "sx-spacing", value_name = "PX", default_value_t = crate::markup::DEFAULT_SX_SPACING, value_parser = parse_sx_spacing)]
+    #[arg(long = "sx-spacing", value_name = "PX", default_value_t = crate::markup::DEFAULT_SX_SPACING, value_parser = parse_sx_spacing, help = "MUI theme spacing unit in px: sx `p: 2` means 2 x PX")]
     pub sx_spacing: f64,
     #[arg(
         long = "tw-prefix",
@@ -125,53 +118,40 @@ pub struct Cli {
     )]
     pub tw_prefix: Option<String>,
 
-    /// Glob to exclude (gitignore syntax, repeatable)
-    #[arg(short = 'e', long, value_name = "GLOB")]
+    #[arg(short = 'e', long, value_name = "GLOB", help = "Glob to exclude (gitignore syntax, repeatable)")]
     pub exclude: Vec<String>,
 
-    /// Pre-commit mode: only report findings that touch files staged in git;
-    /// safe fixes are applied and the fixed files re-staged
-    #[arg(short = 's', long)]
+    #[arg(short = 's', long, help = "Pre-commit mode: only report findings that touch files staged in git; safe fixes are applied and the fixed files re-staged")]
     pub staged: bool,
 
-    /// Accepted for compatibility; --staged now applies safe fixes by itself
-    #[arg(long, hide = true)]
+    #[arg(long, hide = true, help = "Accepted for compatibility; --staged now applies safe fixes by itself")]
     pub fix: bool,
 
-    /// Also apply suggested fixes that may change rendering (use/exact)
-    #[arg(short = 'U', long = "unsafe-fixes")]
+    #[arg(short = 'U', long = "unsafe-fixes", help = "Also apply suggested fixes that may change rendering (use/exact)")]
     pub unsafe_fixes: bool,
 
-    /// Exit 1 on warnings too, not just errors
-    #[arg(short = 'S', long)]
+    #[arg(short = 'S', long, help = "Exit 1 on warnings too, not just errors")]
     pub strict: bool,
 
-    /// Print nothing when there are no findings
-    #[arg(short = 'q', long)]
+    #[arg(short = 'q', long, help = "Print nothing when there are no findings")]
     pub quiet: bool,
 
-    /// Skip the per-finding boxes; print only the summary box
-    #[arg(short = 'b', long)]
+    #[arg(short = 'b', long, help = "Skip the per-finding boxes; print only the summary box")]
     pub brief: bool,
 
-    /// Compact table per section instead of one box per finding
-    #[arg(short = 't', long)]
+    #[arg(short = 't', long, help = "Compact table per section instead of one box per finding")]
     pub table: bool,
 
-    /// Plain one-line-per-finding output for LLMs / coding agents (implies --no-color)
-    #[arg(short = 'a', long)]
+    #[arg(short = 'a', long, help = "Plain one-line-per-finding output for LLMs / coding agents (implies --no-color)")]
     pub agent: bool,
 
-    /// Break the elapsed time down by phase (walk, parse, checks, fixes, report)
-    #[arg(short = 'T', long)]
+    #[arg(short = 'T', long, help = "Break the elapsed time down by phase (walk, parse, checks, fixes, report)")]
     pub timings: bool,
 
-    /// Disable colours (NO_COLOR is honoured as well)
-    #[arg(short = 'C', long = "no-color")]
+    #[arg(short = 'C', long = "no-color", help = "Disable colours (NO_COLOR is honoured as well)")]
     pub no_color: bool,
 
-    /// Update tidy to the latest GitHub release (with -n/--dry: only check)
-    #[arg(long)]
+    #[arg(long, help = "Update tidy to the latest GitHub release (with -n/--dry: only check)")]
     pub update: bool,
 }
 
@@ -238,7 +218,6 @@ mod tests {
         assert_eq!((c.threshold, c.min_decls), (0.5, 3));
         assert_eq!(c.exclude, vec!["a/**", "*.min.css"]);
         let all = Some(vec!["all".to_string()]);
-        // Category shorts are separate flags when combined, never a value.
         let c = parse(&["-mud"]);
         assert!(c.move_ == all && c.use_ == all && c.dup == all);
         let c = parse(&["-nd"]);

@@ -1,5 +1,3 @@
-//! `--staged` end to end, in throwaway git repositories under the temp dir.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -9,7 +7,6 @@ fn git(dir: &Path, args: &[&str]) -> Output {
     out
 }
 
-/// A fresh repo with `files` written and staged.
 fn repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("tidy-it-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -46,7 +43,6 @@ fn staged_applies_safe_fixes_and_restages() {
     assert!(out.contains("(re-staged)"), "{out}");
     assert_eq!(staged(&dir, "i.html"), "<div class=\"a\">x</div>\n");
     assert_eq!(staged(&dir, "s.css"), ".w {\n  color: red;\n}\n");
-    // Nothing left unstaged: the commit gets exactly the fixed files.
     git(&dir, &["diff", "--quiet"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -74,7 +70,6 @@ fn dry_and_unsafe_fixes() {
     assert_eq!(code, 1);
     assert!(out.contains("(suggested fix: rerun with --unsafe-fixes)"), "{out}");
     assert!(out.contains("fixable=0 suggested=1 applied=0"), "{out}");
-    // Without -U the unsafe fix is never applied, even when writing.
     let (code, _) = tidy(&dir, &["--staged"]);
     assert_eq!(code, 1);
     assert_eq!(std::fs::read_to_string(dir.join("i.html")).unwrap(), html);

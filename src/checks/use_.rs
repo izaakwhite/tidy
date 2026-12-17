@@ -1,5 +1,3 @@
-//! `use/*`: inline styles that duplicate (all or most of) an existing class.
-
 use super::{Category, Finding, Location, Options, Severity, decl_compact, decl_text, effective, similarity};
 use super::duplicate::rule_loc;
 use crate::css::Rule;
@@ -14,7 +12,6 @@ use std::sync::LazyLock;
 static SINGLE_CLASS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\.(-?[A-Za-z_][\w-]*)$").unwrap());
 
-/// A rule of the form `.name { ... }` outside any at-rule.
 #[derive(Debug)]
 pub struct ClassDef<'a> {
     pub name: &'a str,
@@ -36,12 +33,8 @@ type Pairs = Vec<(String, String)>;
 
 #[derive(Debug)]
 pub enum Match<'i, 'a> {
-    /// Inline declarations equal these classes (same body, distinct names).
     Exact(Vec<&'i ClassDef<'a>>),
-    /// Inline contains every declaration of the class, plus `extra`.
     Superset { def: &'i ClassDef<'a>, extra: Pairs },
-    /// Similar above the threshold: `missing` from inline, `extra` in inline
-    /// (including props whose value differs).
     Similar { def: &'i ClassDef<'a>, shared: usize, sim: f64, missing: Pairs, extra: Pairs },
     None,
 }
@@ -79,7 +72,6 @@ impl<'a> ClassIndex<'a> {
         if !exact.is_empty() {
             return Match::Exact(exact);
         }
-        // Largest class fully contained in the inline style.
         let superset = self
             .defs
             .iter()
@@ -109,7 +101,6 @@ impl<'a> ClassIndex<'a> {
     }
 }
 
-/// The class attribute on the same element as `style`, if any.
 pub fn element_class<'m>(m: &'m Markup, style: &InlineStyle) -> Option<&'m ClassAttr> {
     let tag_start = m.src[..style.span.0].rfind('<')?;
     let tag_end = m.src[style.span.1..]
@@ -121,20 +112,15 @@ pub fn element_class<'m>(m: &'m Markup, style: &InlineStyle) -> Option<&'m Class
         .find(|c| c.value_span.0 > tag_start && c.value_span.0 < tag_end)
 }
 
-/// An inline style's location, underlining the whole attribute.
 pub fn style_loc(m: &Markup, style: &InlineStyle, label: impl Into<String>) -> Location {
     Location::at(&m.path, style.line, style.span, label)
 }
 
-/// Wording that depends on the style kind: `inline style` / `style attribute`
-/// or `sx` / `sx prop`, plus a note when nested sx selectors were skipped.
 pub struct Words {
     pub noun: &'static str,
     pub sattr: &'static str,
     pub nested: &'static str,
     pub sx: bool,
-    /// `remove the style attribute`, or for an sx with nested selectors
-    /// `remove those props from the sx prop (keep the nested selectors)`.
     pub remove: String,
 }
 
@@ -157,7 +143,6 @@ fn style_text(m: &Markup, style: &InlineStyle) -> String {
     m.src[style.span.0..style.span.1].to_string()
 }
 
-/// Rewrite `style="..."` into a class reference. Only for plain string attrs.
 fn exact_fix(m: &Markup, style: &InlineStyle, name: &str) -> Option<Fix> {
     if style.kind != StyleKind::Attr {
         return None;
@@ -187,8 +172,6 @@ fn exact_fix(m: &Markup, style: &InlineStyle, name: &str) -> Option<Fix> {
     Some(Fix {
         file: m.path.clone(),
         edits,
-        // An inline style beats any selector, so swapping it for a class can
-        // change rendering (an overriding rule, or a stylesheet not loaded).
         safety: Safety::Unsafe,
         description: format!("replaced inline style with class \"{name}\""),
     })
@@ -219,7 +202,6 @@ pub fn exact_finding(m: &Markup, style: &InlineStyle, defs: &[&ClassDef]) -> Fin
         )
     };
     let action = if sx && !already { format!("use .{} instead of sx: {action}", def.name) } else { action };
-    // Never `Some` for sx (or JSX objects): exact_fix only rewrites `style="..."`.
     let fix = exact_fix(m, style, def.name);
     let also = if alts.is_empty() { String::new() } else { format!(" {}", format!("also: {}", alts.join(", ")).dimmed()) };
     let hint = if already {
@@ -316,7 +298,6 @@ pub fn partial_finding(m: &Markup, style: &InlineStyle, mat: &Match) -> Finding 
         }
         _ => unreachable!("partial_finding called with an exact/none match"),
     };
-    // details = style text, headline, notes..., hint (one per line).
     let lines: Vec<&str> = details.lines().collect();
     let def = match mat {
         Match::Superset { def, .. } | Match::Similar { def, .. } => *def,
@@ -333,7 +314,6 @@ pub fn partial_finding(m: &Markup, style: &InlineStyle, mat: &Match) -> Finding 
         locations: vec![style_loc(m, style, label)],
         summary,
         action,
-        // The class location is shown as a snippet, so drop it from the headline.
         message: format!(
             "{noun} {}",
             lines[1].replace(&format!(" {}", format!("({})", def.location()).dimmed()), "")

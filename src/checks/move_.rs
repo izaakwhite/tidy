@@ -1,11 +1,8 @@
-//! `move/*`: styling that should live in a stylesheet.
-
 use super::use_::{Words, style_loc, words};
 use super::{Category, Finding, Location, Severity, decl_compact, decl_text};
 use crate::markup::{InlineStyle, Markup};
 use colored::Colorize;
 
-/// Inline style with no exact or partial match among existing classes.
 pub fn inline_finding(m: &Markup, style: &InlineStyle) -> Finding {
     let pairs = || style.decls.iter().map(|d| (d.prop.as_str(), d.value.as_str()));
     let body = decl_text(pairs());
@@ -41,7 +38,6 @@ pub fn inline_finding(m: &Markup, style: &InlineStyle) -> Finding {
     }
 }
 
-/// `<style>` blocks in plain HTML / server templates (SFC styles are fine).
 pub fn style_blocks(markups: &[Markup]) -> Vec<Finding> {
     let mut out = Vec::new();
     for m in markups.iter().filter(|m| m.kind.style_block_should_move()) {

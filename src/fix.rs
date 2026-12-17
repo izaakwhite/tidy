@@ -1,8 +1,5 @@
-//! Safe, span-based source rewrites.
-
 use std::path::PathBuf;
 
-/// Replace `start..end` (byte offsets into the original source) with `text`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
     pub start: usize,
@@ -10,22 +7,17 @@ pub struct Edit {
     pub text: String,
 }
 
-/// How risky a fix is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Safety {
-    /// Cannot change rendering; applied by default.
     Safe,
-    /// May change rendering; applied only with `--unsafe-fixes`.
     Unsafe,
 }
 
-/// A group of edits to one file that must be applied together.
 #[derive(Debug, Clone)]
 pub struct Fix {
     pub file: PathBuf,
     pub edits: Vec<Edit>,
     pub safety: Safety,
-    /// Human readable, e.g. "removed duplicate class `card`".
     pub description: String,
 }
 
@@ -36,9 +28,6 @@ fn overlaps(a: &Edit, b: &Edit) -> bool {
     a.start < b.end && b.start < a.end
 }
 
-/// Apply `fixes` to `src`. A fix whose edits overlap an already accepted fix
-/// is skipped as a whole. Returns the new source and, for every input fix,
-/// whether it was applied.
 pub fn apply_to_str(src: &str, fixes: &[&Fix]) -> (String, Vec<bool>) {
     let mut accepted: Vec<&Edit> = Vec::new();
     let mut applied = Vec::with_capacity(fixes.len());
@@ -60,8 +49,6 @@ pub fn apply_to_str(src: &str, fixes: &[&Fix]) -> (String, Vec<bool>) {
             applied.push(false);
         }
     }
-    // Apply from the end so earlier offsets stay valid. For equal starts the
-    // zero-width insert goes first so it lands after a replacement ending there.
     accepted.sort_by(|a, b| b.start.cmp(&a.start).then(a.end.cmp(&b.end)));
     let mut out = src.to_string();
     for e in accepted {
@@ -70,10 +57,6 @@ pub fn apply_to_str(src: &str, fixes: &[&Fix]) -> (String, Vec<bool>) {
     (out, applied)
 }
 
-/// The byte range to delete to remove the declaration at `span` (its trimmed
-/// `prop: value` text) together with its `;` and trailing blanks. A
-/// declaration alone on its line takes the whole line, newline included, so
-/// the surrounding formatting is untouched.
 pub fn decl_removal(src: &str, span: (usize, usize)) -> (usize, usize) {
     let b = src.as_bytes();
     let (start, mut end) = span;

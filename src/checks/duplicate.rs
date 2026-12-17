@@ -1,6 +1,3 @@
-//! `duplicate/*`: repeated classes, selectors, declaration blocks, properties
-//! and near-identical rules.
-
 use super::{Category, Finding, Location, Options, Project, Severity, decl_text, effective, similarity};
 use crate::css::Rule;
 use crate::fix::{Edit, Fix, Safety, decl_removal};
@@ -17,12 +14,10 @@ fn ctx_line(ctx: &str) -> String {
     if ctx.is_empty() { String::new() } else { format!("\n{}", ctx.dimmed()) }
 }
 
-/// The at-rule context as a dimmed note line (none when top level).
 fn ctx_note(ctx: &str) -> Vec<String> {
     if ctx.is_empty() { Vec::new() } else { vec![ctx.dimmed().to_string()] }
 }
 
-/// `message`, `notes` and `hint` joined into the `--table` details cell.
 fn compose(message: &str, notes: &[String], hint: &str) -> String {
     let mut s = message.to_string();
     for n in notes {
@@ -38,12 +33,9 @@ fn loc(r: &Rule) -> String {
     format!("{}:{}", rel(&r.file), r.line)
 }
 
-/// A rule's location, underlining its selector.
 pub fn rule_loc(r: &Rule, label: &str) -> Location {
     Location::at(&r.file, r.line, r.span, label)
 }
-
-// ---------------------------------------------------------------- classes
 
 pub fn classes(markups: &[Markup]) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -82,7 +74,6 @@ pub fn classes(markups: &[Markup]) -> Vec<Finding> {
             let names = dups.iter().map(|d| format!("\"{d}\"")).collect::<Vec<_>>().join(", ");
             let bold_names = dups.iter().map(|d| d.bold().to_string()).collect::<Vec<_>>().join(", ");
 
-            // Only rewrite plain values where every raw token was understood.
             let (s, e) = c.value_span;
             let raw = &m.src[s..e];
             let raw_tokens: Vec<&str> = raw.split_whitespace().collect();
@@ -113,8 +104,6 @@ pub fn classes(markups: &[Markup]) -> Vec<Finding> {
     out
 }
 
-/// File span of the second occurrence of `token` in a class value `raw` that
-/// starts at byte `base`.
 fn repeat_span(raw: &str, base: usize, token: &str) -> Option<(usize, usize)> {
     let mut seen = false;
     let mut pos = 0;
@@ -131,8 +120,6 @@ fn repeat_span(raw: &str, base: usize, token: &str) -> Option<(usize, usize)> {
     None
 }
 
-// ---------------------------------------------------------------- selectors
-
 pub fn selectors(rules: &[Rule]) -> Vec<Finding> {
     let mut groups: BTreeMap<(&str, &str), Vec<&Rule>> = BTreeMap::new();
     for r in rules {
@@ -148,7 +135,6 @@ pub fn selectors(rules: &[Rule]) -> Vec<Finding> {
         let identical = maps.windows(2).all(|w| w[0] == w[1]);
         let files: HashSet<_> = rs.iter().map(|r| &r.file).collect();
 
-        // Properties whose values disagree between the copies.
         let mut conflicts: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for m in &maps {
             for (p, v) in m {
@@ -215,9 +201,6 @@ pub fn selectors(rules: &[Rule]) -> Vec<Finding> {
     out
 }
 
-// ---------------------------------------------------------------- blocks
-
-/// (context, sorted effective declarations)
 type BlockKey<'a> = (&'a str, Vec<(&'a str, &'a str)>);
 
 pub fn blocks(rules: &[Rule], opts: &Options) -> Vec<Finding> {
@@ -290,8 +273,6 @@ pub fn blocks(rules: &[Rule], opts: &Options) -> Vec<Finding> {
     out
 }
 
-// ---------------------------------------------------------------- props
-
 const VENDOR: &[&str] = &["-webkit-", "-moz-", "-ms-", "-o-"];
 const MODERN_FNS: &[&str] = &[
     "var(", "gradient(", "calc(", "env(", "min(", "max(", "clamp(", "color-mix(", "image-set(",
@@ -299,8 +280,6 @@ const MODERN_FNS: &[&str] = &[
 ];
 const MODERN_UNITS: &[&str] = &["dvh", "svh", "lvh", "dvw", "svw", "lvw", "cqw", "cqh", "cqi"];
 
-/// `display: -webkit-box; display: flex` and `width: 100px; width: calc(...)`
-/// are deliberate fallbacks, not mistakes.
 pub fn is_fallback(prev: &str, cur: &str) -> bool {
     let vendor = |v: &str| VENDOR.iter().any(|p| v.contains(p));
     if vendor(prev) || vendor(cur) {
@@ -381,8 +360,6 @@ pub fn props(project: &Project) -> Vec<Finding> {
                     ),
                 )
             };
-            // Removing the earlier of two identical declarations cannot change
-            // rendering: the later one already wins.
             let fix = (severity == Severity::Error && prev.span != (0, 0))
                 .then(|| project.source(&r.file))
                 .flatten()
@@ -417,13 +394,9 @@ pub fn props(project: &Project) -> Vec<Finding> {
     out
 }
 
-// ---------------------------------------------------------------- partial
-
 pub fn partial(rules: &[Rule], opts: &Options) -> Vec<Finding> {
     let min_shared = opts.min_decls.max(3);
     let maps: Vec<BTreeMap<&str, &str>> = rules.iter().map(|r| effective(&r.decls)).collect();
-    // Inverted index: (prop, value) -> rule indices, so we only compare rules
-    // that share something.
     let mut postings: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
     for (i, m) in maps.iter().enumerate() {
         if m.len() < min_shared {
@@ -549,7 +522,6 @@ mod tests {
             &[("a.css", ".a{color:red;margin:0}\n.b{margin:0;color:RED}\n.c{color:red}\n.d{color:red}")],
             &[],
         );
-        // `color: RED` is not normalised (only hex is), so .b differs from .a.
         assert!(blocks(&p.rules, &Options::default()).is_empty());
         let p = project(&[("a.css", ".a{color:#F00;margin:0}\n.b{margin:0;color:#f00}\n.c{color:red}\n.d{color:red}")], &[]);
         let f = blocks(&p.rules, &Options::default());
@@ -584,7 +556,6 @@ mod tests {
         assert!(f[1].fix.is_none(), "overridden values are report-only");
         let (out, ok) = apply_to_str(css, &[fix]);
         assert!(ok[0]);
-        // The later copy wins over the shorthand, so it is the one kept.
         assert_eq!(out, ".w {\n  margin: 10px;\n  margin-top: 0;\n}\n.o { color: red; color: blue }\n");
     }
 
@@ -598,7 +569,6 @@ mod tests {
             &[],
         );
         let f = partial(&p.rules, &Options::default());
-        // .a~.b and .b~.d; .a/.d are identical (blocks), .c shares only 2.
         assert_eq!(f.len(), 2);
         assert!(f[0].summary.contains("share 4/5"));
         assert!(f[0].summary.contains("e: 5 vs 0"));

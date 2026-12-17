@@ -1,6 +1,3 @@
-//! Regex-based extraction of class attributes, inline styles and `<style>`
-//! blocks from markup / component files.
-
 use crate::css::{self, Decl, LineIndex, Rule, Syntax};
 use regex::Regex;
 use std::path::{Path, PathBuf};
@@ -10,12 +7,10 @@ use std::sync::LazyLock;
 pub enum MarkupKind {
     Html,
     Jsx,
-    /// Plain .js / .ts (may contain JSX-ish strings).
     Script,
     Vue,
     Svelte,
     Astro,
-    /// Server templates: php, erb, hbs, twig.
     Template,
 }
 
@@ -33,7 +28,6 @@ impl MarkupKind {
         })
     }
 
-    /// Attribute name to use when adding a class.
     pub fn class_attr(self) -> &'static str {
         match self {
             MarkupKind::Jsx | MarkupKind::Script => "className",
@@ -45,7 +39,6 @@ impl MarkupKind {
         !matches!(self, MarkupKind::Jsx | MarkupKind::Script)
     }
 
-    /// `<style>` blocks are a smell here (unlike scoped SFC styles).
     pub fn style_block_should_move(self) -> bool {
         matches!(self, MarkupKind::Html | MarkupKind::Template)
     }
@@ -54,25 +47,19 @@ impl MarkupKind {
 #[derive(Debug, Clone)]
 pub struct ClassAttr {
     pub line: usize,
-    /// Byte span of the attribute value (inside the quotes).
     pub value_span: (usize, usize),
     pub tokens: Vec<String>,
-    /// Plain string value that can be rewritten safely.
     pub fixable: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StyleKind {
-    /// `style="..."`
     Attr,
-    /// JSX `style={{ ... }}`
     JsxObject,
-    /// MUI `sx={{ ... }}`, translated to CSS (spacing, shorthands, units).
     Sx,
 }
 
 impl StyleKind {
-    /// How findings name this kind: `inline style` or `sx`.
     pub fn noun(self) -> &'static str {
         match self {
             StyleKind::Sx => "sx",
@@ -80,7 +67,6 @@ impl StyleKind {
         }
     }
 
-    /// How actions name the attribute: `style attribute` or `sx prop`.
     pub fn attr_noun(self) -> &'static str {
         match self {
             StyleKind::Sx => "sx prop",
@@ -92,38 +78,25 @@ impl StyleKind {
 #[derive(Debug, Clone)]
 pub struct InlineStyle {
     pub line: usize,
-    /// Byte span of the whole attribute (`style="..."`).
     pub span: (usize, usize),
     pub decls: Vec<Decl>,
     pub kind: StyleKind,
-    /// Contains non-literal values; never matched or reported.
     pub dynamic: bool,
-    /// `sx` only: nested selector entries (`&:hover`, `@media ...`) were
-    /// skipped; `decls` holds only the top-level literal declarations.
     pub nested: bool,
-    /// The class attribute of the same element, if there is exactly one.
-    /// Computed from `span` alone, so it works for any style attribute kind.
     pub element_classes: Option<ElementClasses>,
 }
 
-/// The `class` / `className` attribute on the element that carries an inline
-/// style (see [`InlineStyle::element_classes`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElementClasses {
-    /// Index into [`Markup::classes`].
     pub index: usize,
-    /// Static class tokens (same as `Markup::classes[index].tokens`).
     pub tokens: Vec<String>,
-    /// Byte span of the class attribute value (inside the quotes).
     pub span: (usize, usize),
-    /// Byte span of the whole enclosing tag, `<` to `>` inclusive.
     pub tag: (usize, usize),
 }
 
 #[derive(Debug, Clone)]
 pub struct StyleBlock {
     pub line: usize,
-    /// Byte span of the opening `<style ...>` tag.
     pub span: (usize, usize),
     pub rules: Vec<Rule>,
 }
@@ -167,7 +140,6 @@ const UNITLESS: &[&str] = &[
     "zoom",
 ];
 
-/// Default MUI theme spacing unit, in px (`theme.spacing(1)`).
 pub const DEFAULT_SX_SPACING: f64 = 8.0;
 
 #[cfg(test)]
@@ -175,7 +147,6 @@ pub fn extract(path: &Path, src: String, kind: MarkupKind) -> Markup {
     extract_with(path, src, kind, DEFAULT_SX_SPACING)
 }
 
-/// [`extract`] with a custom MUI spacing unit (px) for `sx` numbers.
 pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64) -> Markup {
     let lines = LineIndex::new(&src);
     let mut classes = Vec::new();
@@ -270,8 +241,6 @@ pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64)
         styles.sort_by_key(|s| s.span.0);
     }
 
-    // After every style kind (sx included) is collected: link each style to
-    // the class attribute of its own element.
     for style in &mut styles {
         style.element_classes = element_classes(&src, style.span.0, &classes);
     }
@@ -310,30 +279,22 @@ pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64)
     }
 }
 
-/// A start tag found around some byte offset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tag {
-    /// Byte span, `<` to `>` inclusive.
     pub span: (usize, usize),
-    /// Byte ranges inside the tag that are quoted values or `{...}`
-    /// expressions; anything outside them is at the tag's top level.
     nested: Vec<(usize, usize)>,
 }
 
 impl Tag {
-    /// Element name, e.g. `div`, `Box`, `my-widget`.
     pub fn name<'s>(&self, src: &'s str) -> &'s str {
         tag_name(src, self.span)
     }
 
-    /// Whether `pos` is at the tag's top level (where attribute names are),
-    /// not inside a quoted value or a `{...}` expression.
     pub fn is_top_level(&self, pos: usize) -> bool {
         pos > self.span.0 && pos < self.span.1 && !self.nested.iter().any(|&(a, b)| pos >= a && pos < b)
     }
 }
 
-/// Element name of the start tag spanning `tag` (e.g. [`ElementClasses::tag`]).
 pub fn tag_name(src: &str, tag: (usize, usize)) -> &str {
     let rest = &src[tag.0 + 1..tag.1];
     let end = rest
@@ -342,9 +303,6 @@ pub fn tag_name(src: &str, tag: (usize, usize)) -> &str {
     &rest[..end]
 }
 
-/// Scan the start tag whose `<` is at `open`, honouring quoted values and
-/// JSX / Svelte `{...}` expressions. `None` if it is not a start tag, or is
-/// unterminated or unbalanced.
 fn scan_tag(src: &str, open: usize) -> Option<Tag> {
     let b = src.as_bytes();
     if !b.get(open + 1).is_some_and(|c| c.is_ascii_alphabetic()) {
@@ -375,10 +333,6 @@ fn scan_tag(src: &str, open: usize) -> Option<Tag> {
     None
 }
 
-/// The start tag enclosing the attribute that begins at `pos`: the nearest
-/// `<name` before it whose tag, scanned forwards, holds `pos` at its top
-/// level. A `<` inside a quoted value or an expression is passed over, since
-/// its candidate tag does not hold `pos` at the top level.
 pub fn enclosing_tag(src: &str, pos: usize) -> Option<Tag> {
     let mut end = pos;
     for _ in 0..64 {
@@ -394,16 +348,12 @@ pub fn enclosing_tag(src: &str, pos: usize) -> Option<Tag> {
     None
 }
 
-/// Start of the attribute name whose value starts at `value_start`
-/// (`class="x"`, `className={"x"}`, ...).
 fn attr_name_start(src: &str, value_start: usize) -> usize {
     let before = src[..value_start].trim_end_matches(['"', '\'', '`', '{', ' ', '\t', '\r', '\n']);
     let before = before.strip_suffix('=').unwrap_or(before).trim_end();
     before.trim_end_matches(|c: char| c.is_ascii_alphanumeric()).len()
 }
 
-/// The single top-level class attribute on the tag enclosing `pos`. `None`
-/// when there is no enclosing tag, no class attribute, or more than one.
 fn element_classes(src: &str, pos: usize, classes: &[ClassAttr]) -> Option<ElementClasses> {
     let tag = enclosing_tag(src, pos)?;
     let mut found = classes.iter().enumerate().filter(|(_, c)| {
@@ -418,7 +368,6 @@ fn element_classes(src: &str, pos: usize, classes: &[ClassAttr]) -> Option<Eleme
     Some(ElementClasses { index, tokens: c.tokens.clone(), span: c.value_span, tag: tag.span })
 }
 
-/// Replace `${ ... }` expressions in a template literal with spaces.
 fn strip_template_exprs(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -437,7 +386,6 @@ fn strip_template_exprs(raw: &str) -> String {
     out
 }
 
-/// Find the `}` matching the `{` at byte `open`, honouring JS strings.
 pub fn match_brace(s: &str, open: usize) -> Option<usize> {
     let b = s.as_bytes();
     let mut depth = 0usize;
@@ -471,8 +419,6 @@ pub fn match_brace(s: &str, open: usize) -> Option<usize> {
     None
 }
 
-/// `backgroundColor` -> `background-color`, `WebkitTransition` ->
-/// `-webkit-transition`, `msTransform` -> `-ms-transform`.
 pub fn camel_to_kebab(key: &str) -> String {
     let mut out = String::with_capacity(key.len() + 4);
     if key.starts_with("ms") && key[2..].starts_with(|c: char| c.is_ascii_uppercase()) {
@@ -504,8 +450,6 @@ fn unquote(v: &str) -> Option<&str> {
     None
 }
 
-/// Parse the inside of a JSX `style={{ ... }}` object literal. Returns `None`
-/// if any part is dynamic (spreads, variables, expressions, computed keys).
 pub fn parse_jsx_style(obj: &str, line: usize) -> Option<Vec<Decl>> {
     let mut decls = Vec::new();
     for entry in css::split_top_level(obj, ',') {
@@ -550,30 +494,22 @@ pub fn parse_jsx_style(obj: &str, line: usize) -> Option<Vec<Decl>> {
     Some(decls)
 }
 
-/// Result of [`parse_sx`]: the literal top-level declarations of an `sx`
-/// object, and whether nested selector entries were skipped.
 #[derive(Debug, Clone)]
 pub struct Sx {
     pub decls: Vec<Decl>,
     pub nested: bool,
 }
 
-/// How a bare number is turned into CSS for an `sx` property.
 #[derive(Clone, Copy, PartialEq)]
 enum SxUnit {
-    /// `n × spacing` px (margin, padding, gap).
     Spacing,
-    /// `0 < n ≤ 1` → percent, else px (width, height, min/max sizes).
     Sizing,
-    /// `n × 4px` (`theme.shape.borderRadius`).
     Radius,
-    /// `npx solid` (MUI border props).
     Border,
     Unitless,
     Px,
 }
 
-/// Expand an MUI `sx` key into CSS properties (camelCase is converted).
 fn sx_props(key: &str) -> Vec<String> {
     let props: &[&str] = match key {
         "m" => &["margin"],
@@ -613,7 +549,6 @@ static PALETTE_RE: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 
-/// A string value that MUI resolves from the theme, not literal CSS.
 fn sx_theme_string(prop: &str, v: &str) -> bool {
     let v = v.trim();
     if PALETTE_RE.is_match(v) {
@@ -629,7 +564,6 @@ fn sx_theme_string(prop: &str, v: &str) -> bool {
     }
 }
 
-/// Format `n` without a trailing `.0`.
 fn num(n: f64) -> String {
     let r = (n * 1e4).round() / 1e4;
     if r.fract() == 0.0 { format!("{}", r as i64) } else { format!("{r}") }
@@ -637,7 +571,6 @@ fn num(n: f64) -> String {
 
 fn sx_number(prop: &str, raw: &str, n: f64, spacing: f64) -> Option<String> {
     Some(match sx_unit(prop) {
-        // Theme-scaled values: shadows, typography variants.
         _ if prop == "box-shadow" || prop == "typography" => return None,
         SxUnit::Unitless => raw.to_string(),
         _ if n == 0.0 => "0".to_string(),
@@ -649,16 +582,10 @@ fn sx_number(prop: &str, raw: &str, n: f64, spacing: f64) -> Option<String> {
     })
 }
 
-/// A nested selector / at-rule key such as `&:hover`, `& .child`,
-/// `:hover` or `@media (...)`.
 fn is_nested_key(key: &str) -> bool {
     key.starts_with(['&', ':', '@', '.', '>', '+', '~', '['])
 }
 
-/// Parse the inside of an MUI `sx={{ ... }}` object and translate it to CSS.
-/// Returns `None` if any top-level part is dynamic (theme tokens, callbacks,
-/// responsive objects or arrays, variables, `${}` templates, spreads).
-/// Nested selector entries are skipped and reported via [`Sx::nested`].
 pub fn parse_sx(obj: &str, line: usize, spacing: f64) -> Option<Sx> {
     let mut decls = Vec::new();
     let mut nested = false;
@@ -698,7 +625,6 @@ pub fn parse_sx(obj: &str, line: usize, spacing: f64) -> Option<Sx> {
                 let n: f64 = raw_val.parse().ok()?;
                 sx_number(&prop, raw_val, n, spacing)?
             } else {
-                // Responsive objects / arrays, callbacks, variables, booleans.
                 return None;
             };
             let value = css::normalize_value(&value);
@@ -826,9 +752,7 @@ mod tests {
 
     #[test]
     fn element_association_none_cases() {
-        // No class attribute on the element, even if a neighbour has one.
         assert_eq!(assoc(r#"<p class="a"></p><p style="color:red"></p>"#, MarkupKind::Html), vec![None]);
-        // Two class attributes: ambiguous.
         assert_eq!(assoc(r#"<p class="a" class="b" style="color:red"></p>"#, MarkupKind::Html), vec![None]);
     }
 
@@ -881,7 +805,6 @@ mod tests {
     fn sx_custom_spacing() {
         assert_eq!(sx_at("p: 2, gap: 1.5", 4.0), vec!["padding:8px", "gap:6px"]);
         assert_eq!(sx_at("mx: 1", 10.0), vec!["margin-left:10px", "margin-right:10px"]);
-        // Only spacing keys scale.
         assert_eq!(sx_at("width: 100, fontSize: 12", 4.0), vec!["width:100px", "font-size:12px"]);
     }
 
@@ -921,7 +844,6 @@ mod tests {
         ] {
             assert!(parse_sx(obj, 1, 8.0).is_none(), "should be dynamic: {obj}");
         }
-        // A literal string that only looks like a word is fine.
         assert_eq!(sx("color: 'red', textAlign: 'center'"), vec!["color:red", "text-align:center"]);
     }
 
@@ -934,7 +856,6 @@ mod tests {
         let s = parse_sx("'&:hover': { opacity: 0.8 }", 1, 8.0).unwrap();
         assert!(s.nested && s.decls.is_empty());
         assert!(!parse_sx("p: 1", 1, 8.0).unwrap().nested);
-        // A dynamic top-level entry still makes the whole object dynamic.
         assert!(parse_sx("color: c, '&:hover': { color: 'red' }", 1, 8.0).is_none());
     }
 
@@ -952,7 +873,6 @@ mod tests {
         assert!(m.styles[2].dynamic && m.styles[2].kind == StyleKind::Sx);
         let m = extract_with(Path::new("x"), src.to_string(), MarkupKind::Script, 4.0);
         assert_eq!(m.styles[0].decls[0].value, "8px");
-        // Not in HTML / Vue templates.
         assert!(ex("<div sx={{ p: 1 }}></div>", MarkupKind::Html).styles.is_empty());
     }
 }

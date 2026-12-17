@@ -1,13 +1,9 @@
-//! The palette: every category colour lives here.
-
 use crate::checks::{Category, Severity};
 use colored::Color;
 use std::sync::LazyLock;
 
-/// "Should use" pink, RGB(255, 121, 198), on 24-bit terminals.
 pub const PINK: Color = Color::TrueColor { r: 255, g: 121, b: 198 };
 
-/// Whether the environment (looked up through `var`) advertises 24-bit colour.
 pub fn truecolor_from(var: impl Fn(&str) -> Option<String>) -> bool {
     let has = |k: &str, words: &[&str]| var(k).is_some_and(|v| words.iter().any(|w| v.to_ascii_lowercase().contains(w)));
     has("COLORTERM", &["truecolor", "24bit"])
@@ -18,14 +14,10 @@ pub fn truecolor_from(var: impl Fn(&str) -> Option<String>) -> bool {
 
 static TRUECOLOR: LazyLock<bool> = LazyLock::new(|| truecolor_from(|k| std::env::var(k).ok()));
 
-/// Pink for this terminal: truecolor if supported, else bright magenta
-/// (which most themes render pinkish).
 pub fn pink() -> Color {
     if *TRUECOLOR { PINK } else { Color::BrightMagenta }
 }
 
-/// Category colour: red / yellow for duplicate errors / warnings, pink for
-/// "should use", cyan for "should move".
 pub fn category(cat: Category, sev: Severity) -> Color {
     match (cat, sev) {
         (Category::Duplicate, Severity::Error) => Color::Red,

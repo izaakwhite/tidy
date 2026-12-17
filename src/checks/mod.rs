@@ -1,6 +1,3 @@
-//! The reusability checks. Each produces [`Finding`]s; selection by the
-//! `-d/-u/-m` flags happens here.
-
 pub mod conflict;
 pub mod duplicate;
 pub mod important;
@@ -24,7 +21,6 @@ pub enum Category {
 impl Category {
     pub const ALL: [Category; 3] = [Category::Duplicate, Category::Use, Category::Move];
 
-    /// Banner / table label, e.g. `SHOULD USE`.
     pub fn label(self) -> &'static str {
         match self {
             Category::Duplicate => "DUPLICATE",
@@ -33,7 +29,6 @@ impl Category {
         }
     }
 
-    /// Machine name used in `--agent` output, e.g. `use`.
     pub fn slug(self) -> &'static str {
         match self {
             Category::Duplicate => "duplicate",
@@ -61,9 +56,7 @@ pub enum Severity {
 pub struct Location {
     pub file: PathBuf,
     pub line: usize,
-    /// Byte span in the file to underline in the boxed view, if known.
     pub span: Option<(usize, usize)>,
-    /// Short caret label for the boxed view, e.g. `overridden`.
     pub label: String,
 }
 
@@ -72,7 +65,6 @@ impl Location {
         Location { file: file.to_path_buf(), line, span: None, label: String::new() }
     }
 
-    /// A location with an underlined byte span and a caret label.
     pub fn at(file: &std::path::Path, line: usize, span: (usize, usize), label: impl Into<String>) -> Self {
         Location { file: file.to_path_buf(), line, span: Some(span), label: label.into() }
     }
@@ -84,21 +76,12 @@ pub struct Finding {
     pub sub: &'static str,
     pub severity: Severity,
     pub locations: Vec<Location>,
-    /// Plain-text description of what is wrong (no ANSI).
     pub summary: String,
-    /// Plain-text, mechanical action to resolve it (no ANSI).
     pub action: String,
-    /// Styled multi-line details for the `--table` view.
     pub details: String,
-    /// Styled headline for the boxed view.
     pub message: String,
-    /// Styled extra lines for the boxed view (context, conflicts, ...).
     pub notes: Vec<String>,
-    /// Styled `→ ...` suggestion for the boxed view.
     pub hint: String,
-    /// Extra snippets shown in the boxed view only (e.g. the class a `use/*`
-    /// inline style matches). Not part of `locations`: no effect on scope or
-    /// `--agent` output.
     pub related: Vec<Location>,
     pub fix: Option<Fix>,
 }
@@ -110,18 +93,14 @@ impl Finding {
     }
 }
 
-/// Everything parsed from the indexed files.
 #[derive(Debug, Default)]
 pub struct Project {
-    /// Rules from stylesheets and from `<style>` blocks in markup.
     pub rules: Vec<Rule>,
     pub markups: Vec<Markup>,
-    /// Stylesheet sources by path (markup sources live in `markups`).
     pub styles: HashMap<PathBuf, String>,
 }
 
 impl Project {
-    /// Source text of an indexed file.
     pub fn source(&self, path: &Path) -> Option<&str> {
         self.styles
             .get(path)
@@ -143,7 +122,6 @@ impl Default for Options {
     }
 }
 
-/// Which category/subcategory pairs to run.
 #[derive(Debug, Clone, Default)]
 pub struct Selection {
     dup: Option<Vec<String>>,
@@ -175,14 +153,10 @@ impl Selection {
     }
 }
 
-/// Effective declarations of a rule: property -> value, later wins.
 pub fn effective(decls: &[Decl]) -> BTreeMap<&str, &str> {
     decls.iter().map(|d| (d.prop.as_str(), d.value.as_str())).collect()
 }
 
-/// Number of identical `prop: value` pairs and the similarity
-/// `shared / |union of property names|` (a Jaccard index in which a property
-/// present in both with different values counts once, as a non-match).
 pub fn similarity(a: &BTreeMap<&str, &str>, b: &BTreeMap<&str, &str>) -> (usize, f64) {
     let shared = a.iter().filter(|(p, v)| b.get(*p) == Some(*v)).count();
     let union = a.len() + b.keys().filter(|p| !a.contains_key(*p)).count();
@@ -190,7 +164,6 @@ pub fn similarity(a: &BTreeMap<&str, &str>, b: &BTreeMap<&str, &str>) -> (usize,
     (shared, sim)
 }
 
-/// `a: b; c: d` (plain).
 pub fn decl_text<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
     pairs
         .into_iter()
@@ -199,7 +172,6 @@ pub fn decl_text<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Str
         .join("; ")
 }
 
-/// `{a:b;c:d}` (compact, for one-line agent output).
 pub fn decl_compact<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
     let inner: Vec<String> = pairs.into_iter().map(|(p, v)| format!("{p}:{v}")).collect();
     format!("{{{}}}", inner.join(";"))

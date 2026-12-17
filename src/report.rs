@@ -1,5 +1,3 @@
-//! Output: boxed colour tables for humans, one-line records for agents.
-
 use crate::checks::{Category, Finding, Severity};
 use crate::diag::{self, Sources};
 use crate::walk::rel;
@@ -9,27 +7,19 @@ use comfy_table::{ColumnConstraint, ContentArrangement, Table};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-/// Run-level facts needed for the summary.
 #[derive(Debug, Clone, Default)]
 pub struct RunInfo {
     pub files: usize,
     pub dry: bool,
-    /// `--unsafe-fixes`: suggested fixes are applied too.
     pub unsafe_fixes: bool,
-    /// Files fixed and re-staged (`--staged`).
     pub restaged: usize,
-    /// Walk + parse + checks + fixes.
     pub elapsed: Duration,
-    /// Per-phase timings (`--timings`); `report` is appended while rendering.
     pub phases: Option<Vec<(&'static str, Duration)>>,
 }
 
-/// Per-finding state after the fix phase.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct State {
-    /// Has a fix that this run may apply (safe, or unsafe with `--unsafe-fixes`).
     pub fixable: bool,
-    /// Has an unsafe fix that is only suggested (no `--unsafe-fixes`).
     pub suggested: bool,
     pub fixed: bool,
 }
@@ -43,7 +33,6 @@ pub struct Tally {
     pub applied: usize,
 }
 
-/// `850 µs`, `42.3 ms`, `1.25 s`.
 pub fn format_duration(d: Duration) -> String {
     let us = d.as_secs_f64() * 1e6;
     if us < 1000.0 {
@@ -59,8 +48,6 @@ fn ms(d: Duration) -> String {
     format!("{:.1}", d.as_secs_f64() * 1000.0)
 }
 
-/// A fixed finding no longer counts: the file was rewritten (and, with
-/// `--staged`, re-staged).
 pub fn tally(findings: &[Finding], states: &[State]) -> Tally {
     let mut t = Tally::default();
     for (f, s) in findings.iter().zip(states) {
@@ -102,9 +89,6 @@ fn phases_with_report(info: &RunInfo, report: Duration) -> Option<Vec<(&'static 
     })
 }
 
-// ------------------------------------------------------------------ agent
-
-/// Plain, stable, one-finding-per-line output for LLM agents.
 pub fn agent(findings: &[Finding], states: &[State], info: &RunInfo, brief: bool) -> String {
     let started = Instant::now();
     let t = tally(findings, states);
@@ -178,8 +162,6 @@ fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "/")
 }
 
-// ------------------------------------------------------------------ human
-
 fn paint(cat: Category, sev: Severity, s: &str) -> ColoredString {
     s.color(crate::theme::category(cat, sev)).bold()
 }
@@ -202,18 +184,13 @@ fn new_table() -> Table {
     t
 }
 
-/// How findings are shown in the human report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
-    /// One box per finding with source snippets (default).
     Boxes,
-    /// The compact comfy-table layout (`--table`).
     Table,
-    /// Only the summary box (`--brief`).
     Brief,
 }
 
-/// Coloured report: per-finding boxes (or tables), then the summary box.
 pub fn human(findings: &[Finding], states: &[State], info: &RunInfo, view: View, sources: &Sources) -> String {
     let started = Instant::now();
     let mut out = String::new();
@@ -282,7 +259,6 @@ pub fn human(findings: &[Finding], states: &[State], info: &RunInfo, view: View,
     out
 }
 
-/// `DUPLICATE STYLING (23) ─────` in the category colour, ruled to `width`.
 fn section_banner(cat: Category, sev: Severity, n: usize, width: usize) -> String {
     let title = format!("{} ({n})", banner(cat));
     let rule = "─".repeat(width.saturating_sub(diag::visible_width(&title) + 1).max(3));
@@ -293,9 +269,6 @@ fn section_severity(findings: &[Finding], idx: &[usize]) -> Severity {
     if idx.iter().any(|&i| findings[i].severity == Severity::Error) { Severity::Error } else { Severity::Warning }
 }
 
-/// Every finding in its own box, grouped into sections under a banner;
-/// each banner carries a dim rule. Within a section: by subcategory,
-/// then file, then line.
 fn boxes(findings: &[Finding], states: &[State], sources: &Sources, width: usize) -> String {
     let mut out = String::new();
     let mut first = true;
@@ -325,10 +298,8 @@ fn boxes(findings: &[Finding], states: &[State], sources: &Sources, width: usize
     out
 }
 
-/// Width of the summary box's label column: the longest label plus two.
 const LABEL_W: usize = 13;
 
-/// One summary row: `label` padded to the label column, then `value`.
 fn row(label: &str, value: impl std::fmt::Display, bold: bool) -> String {
     let l = format!("{label:<LABEL_W$}");
     format!("{}{value}", if bold { l.bold().to_string() } else { l.dimmed().to_string() })
@@ -338,7 +309,6 @@ fn phase_rows(p: &[(&str, Duration)]) -> Vec<String> {
     p.iter().map(|(n, d)| row(n, format_duration(*d).dimmed(), false)).collect()
 }
 
-/// `21 errors · 15 warnings · 15 files scanned` and friends.
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -516,7 +486,6 @@ mod tests {
         for glyph in ['✖', '⚠', '✔', '✓', '■', '●'] {
             assert!(!out.contains(glyph), "glyph {glyph} in:\n{out}");
         }
-        // Value column of a summary row, counted in chars after "│ ".
         let col = |label: &str| {
             let l = out
                 .lines()

@@ -1,5 +1,3 @@
-//! tidy - a CSS reusability checker for pre-commit hooks.
-
 mod checks;
 mod cli;
 mod css;
@@ -48,7 +46,6 @@ fn setup_color(cli: &Cli) {
     colored::control::set_override(on);
 }
 
-/// Which files findings may be reported for.
 struct Scope {
     files: HashSet<String>,
     dirs: Vec<String>,
@@ -68,7 +65,6 @@ impl Scope {
     }
 }
 
-/// `None` = report everything that was indexed.
 fn in_scope(scope: &Option<Scope>, p: &Path) -> bool {
     scope.as_ref().is_none_or(|s| s.contains(p))
 }
@@ -76,14 +72,12 @@ fn in_scope(scope: &Option<Scope>, p: &Path) -> bool {
 fn run(cli: &Cli) -> Result<ExitCode, String> {
     setup_color(cli);
     if cli.update {
-        // The only networked path; it never scans.
         update::run(cli.dry)?;
         return Ok(ExitCode::SUCCESS);
     }
     let started = Instant::now();
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
 
-    // ---- scopes: what to index (whole repo for files) vs. what to report
     let mut file_args = Vec::new();
     let mut dir_args = Vec::new();
     for p in &cli.paths {
@@ -129,12 +123,10 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
         scope = Some(Scope { files, dirs: Vec::new() });
     }
 
-    // ---- walk
     let t = Instant::now();
     let files = walk::walk(&index_roots, &cli.exclude)?;
     let t_walk = t.elapsed();
 
-    // ---- parse
     let t = Instant::now();
     let mut project = Project::default();
     for (path, kind) in &files {
@@ -161,7 +153,6 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
     }
     let t_parse = t.elapsed();
 
-    // ---- checks
     let t = Instant::now();
     let opts = Options {
         threshold: cli.threshold,
@@ -174,7 +165,6 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
         .collect();
     let t_checks = t.elapsed();
 
-    // ---- fixes (never outside the report scope)
     let t = Instant::now();
     let writes = !cli.dry;
     let mut states: Vec<State> = findings
@@ -201,8 +191,6 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
         for (file, idx) in by_file {
             let Some(src) = project.source(&file) else { continue };
             let shown = walk::rel(&file);
-            // A partially staged file is left alone: fixing and re-staging it
-            // would also stage the unstaged changes.
             if let Some(root) = &staged_root
                 && git::has_unstaged(root, &file)?
             {
@@ -252,7 +240,6 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
             .timings
             .then(|| vec![("walk", t_walk), ("parse", t_parse), ("checks", t_checks), ("fixes", t_fix)]),
     };
-    // Snippets show the source as parsed (before any fixes were written).
     let mut sources = diag::Sources::default();
     for (p, s) in &project.styles {
         sources.add(p, s.as_str());
@@ -272,7 +259,6 @@ fn fix_note(cli: &Cli, loc: &str, desc: &str, restaged: bool) -> String {
     }
 }
 
-/// Print the report and compute the exit code.
 fn finish(
     cli: &Cli,
     findings: &[Finding],
