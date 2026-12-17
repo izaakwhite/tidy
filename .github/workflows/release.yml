@@ -119,7 +119,16 @@ jobs:
             echo "::notice::NPM_TOKEN secret not set; skipping npm publish."
             exit 0
           fi
+          publish() {
+            name=$(node -p "require('./$1/package.json').name")
+            version=$(node -p "require('./$1/package.json').version")
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "::notice::$name@$version already on npm; skipping."
+              return 0
+            fi
+            npm publish "./$1" --access public --provenance
+          }
           for dir in npm-out/tidy-*/; do
-            npm publish "$dir" --access public --provenance
+            publish "${dir%/}"
           done
-          npm publish npm-out/tidy --access public --provenance
+          publish npm-out/tidy
