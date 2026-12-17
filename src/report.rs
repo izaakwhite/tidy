@@ -1,6 +1,7 @@
 //! Output: boxed colour tables for humans, one-line records for agents.
 
 use crate::checks::{Category, Finding, Severity};
+use crate::diag::{self, Sources};
 use crate::walk::rel;
 use colored::{ColoredString, Colorize};
 use comfy_table::presets::UTF8_FULL;
@@ -13,9 +14,10 @@ use std::time::{Duration, Instant};
 pub struct RunInfo {
     pub files: usize,
     pub dry: bool,
-    pub staged: bool,
-    /// Whether fixes were allowed to be written this run.
-    pub writes: bool,
+    /// `--unsafe-fixes`: suggested fixes are applied too.
+    pub unsafe_fixes: bool,
+    /// Files fixed and re-staged (`--staged`).
+    pub restaged: usize,
     /// Walk + parse + checks + fixes.
     pub elapsed: Duration,
     /// Per-phase timings (`--timings`); `report` is appended while rendering.
@@ -25,7 +27,10 @@ pub struct RunInfo {
 /// Per-finding state after the fix phase.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct State {
+    /// Has a fix that this run may apply (safe, or unsafe with `--unsafe-fixes`).
     pub fixable: bool,
+    /// Has an unsafe fix that is only suggested (no `--unsafe-fixes`).
+    pub suggested: bool,
     pub fixed: bool,
 }
 
@@ -34,6 +39,7 @@ pub struct Tally {
     pub errors: usize,
     pub warnings: usize,
     pub fixable: usize,
+    pub suggested: usize,
     pub applied: usize,
 }
 
@@ -53,17 +59,19 @@ fn ms(d: Duration) -> String {
     format!("{:.1}", d.as_secs_f64() * 1000.0)
 }
 
-/// A fixed finding no longer counts, except in `--staged` mode where the
-/// index still holds the unfixed content until it is re-staged.
-pub fn tally(findings: &[Finding], states: &[State], staged: bool) -> Tally {
+/// A fixed finding no longer counts: the file was rewritten (and, with
+/// `--staged`, re-staged).
+pub fn tally(findings: &[Finding], states: &[State]) -> Tally {
     let mut t = Tally::default();
     for (f, s) in findings.iter().zip(states) {
         if s.fixed {
             t.applied += 1;
         } else if s.fixable {
             t.fixable += 1;
+        } else if s.suggested {
+            t.suggested += 1;
         }
-        if s.fixed && !staged {
+        if s.fixed {
             continue;
         }
         match f.severity {
@@ -79,11 +87,7 @@ fn loc_text(f: &Finding) -> Vec<String> {
 }
 
 fn fix_hint(info: &RunInfo) -> &'static str {
-    if info.staged && !info.dry {
-        "run tidy --staged --fix"
-    } else {
-        "run tidy without --dry"
-    }
+    if info.dry { "run tidy without --dry" } else { "skipped this run, see NOTE lines" }
 }
 
 fn phases_with_report(info: &RunInfo, report: Duration) -> Option<Vec<(&'static str, Duration)>> {
@@ -99,7 +103,7 @@ fn phases_with_report(info: &RunInfo, report: Duration) -> Option<Vec<(&'static 
 /// Plain, stable, one-finding-per-line output for LLM agents.
 pub fn agent(findings: &[Finding], states: &[State], info: &RunInfo, brief: bool) -> String {
     let started = Instant::now();
-    let t = tally(findings, states, info.staged);
+    let t = tally(findings, states);
     let mut out = String::new();
     if !findings.is_empty() {
         let mut order: Vec<usize> = (0..findings.len()).collect();
@@ -127,6 +131,8 @@ pub fn agent(findings: &[Finding], states: &[State], info: &RunInfo, brief: bool
                     )
                 } else if s.fixable {
                     format!("{} (auto-fixable: {})", f.action, fix_hint(info))
+                } else if s.suggested {
+                    format!("{} (suggested fix: rerun with --unsafe-fixes)", f.action)
                 } else {
                     f.action.clone()
                 };
@@ -151,11 +157,12 @@ pub fn agent(findings: &[Finding], states: &[State], info: &RunInfo, brief: bool
     } else {
         let _ = writeln!(
             out,
-            "SUMMARY errors={} warnings={} files={} fixable={} applied={} time_ms={}",
+            "SUMMARY errors={} warnings={} files={} fixable={} suggested={} applied={} time_ms={}",
             t.errors,
             t.warnings,
             info.files,
             t.fixable,
+            t.suggested,
             t.applied,
             ms(info.elapsed)
         );
@@ -170,13 +177,7 @@ fn one_line(s: &str) -> String {
 // ------------------------------------------------------------------ human
 
 fn paint(cat: Category, sev: Severity, s: &str) -> ColoredString {
-    match (cat, sev) {
-        (Category::Duplicate, Severity::Error) => s.red(),
-        (Category::Duplicate, Severity::Warning) => s.yellow(),
-        (Category::Use, _) => s.magenta(),
-        (Category::Move, _) => s.cyan(),
-    }
-    .bold()
+    s.color(crate::theme::category(cat, sev)).bold()
 }
 
 fn banner(cat: Category) -> &'static str {
@@ -197,26 +198,41 @@ fn new_table() -> Table {
     t
 }
 
-/// Boxed, coloured report. With `brief`, only the summary box.
-pub fn human(findings: &[Finding], states: &[State], info: &RunInfo, brief: bool) -> String {
+/// How findings are shown in the human report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    /// One box per finding with source snippets (default).
+    Boxes,
+    /// The compact comfy-table layout (`--table`).
+    Table,
+    /// Only the summary box (`--brief`).
+    Brief,
+}
+
+/// Coloured report: per-finding boxes (or tables), then the summary box.
+pub fn human(findings: &[Finding], states: &[State], info: &RunInfo, view: View, sources: &Sources) -> String {
     let started = Instant::now();
     let mut out = String::new();
     if findings.is_empty() {
         let mut t = new_table();
-        let mut text = format!(
-            "{}  {}",
-            "✔ No CSS reusability issues".green().bold(),
-            format!("· {} files · {}", info.files, format_duration(info.elapsed)).dimmed()
-        );
+        let mut text = format!("No reuse issues · {} · {}", plural(info.files, "file", "files"), format_duration(info.elapsed))
+            .green()
+            .bold()
+            .to_string();
         if let Some(p) = phases_with_report(info, started.elapsed()) {
-            text.push('\n');
-            text.push_str(&phase_text(&p));
+            for r in phase_rows(&p) {
+                text.push('\n');
+                text.push_str(&r);
+            }
         }
         t.add_row(vec![text]);
         let _ = writeln!(out, "{t}");
         return out;
     }
-    if !brief {
+    if view == View::Boxes {
+        out.push_str(&boxes(findings, states, sources, diag::box_width()));
+    }
+    if view == View::Table {
         for cat in Category::ALL {
             let idx: Vec<usize> = (0..findings.len()).filter(|&i| findings[i].category == cat).collect();
             if idx.is_empty() {
@@ -227,12 +243,7 @@ pub fn human(findings: &[Finding], states: &[State], info: &RunInfo, brief: bool
             } else {
                 Severity::Warning
             };
-            let _ = writeln!(
-                out,
-                "\n{} {}",
-                paint(cat, sev, &format!("■ {}", banner(cat))),
-                format!("({})", idx.len()).dimmed()
-            );
+            let _ = writeln!(out, "\n{}", section_banner(cat, sev, idx.len(), diag::box_width()));
             let mut t = new_table();
             t.set_header(vec![
                 "Error Type".bold().to_string(),
@@ -250,9 +261,11 @@ pub fn human(findings: &[Finding], states: &[State], info: &RunInfo, brief: bool
                     Severity::Warning => "warning".yellow().to_string(),
                 });
                 if s.fixed {
-                    let _ = write!(kind, " {}", "✔ fixed".green().bold());
+                    let _ = write!(kind, " {}", "fixed".green().bold());
                 } else if s.fixable {
                     let _ = write!(kind, " {}", "fixable".green());
+                } else if s.suggested {
+                    let _ = write!(kind, " {}", "suggested fix".green());
                 }
                 let locs = loc_text(f).iter().map(|l| l.dimmed().to_string()).collect::<Vec<_>>().join("\n");
                 t.add_row(vec![kind, locs, f.details.clone()]);
@@ -265,16 +278,71 @@ pub fn human(findings: &[Finding], states: &[State], info: &RunInfo, brief: bool
     out
 }
 
-fn phase_text(p: &[(&str, Duration)]) -> String {
-    p.iter()
-        .map(|(n, d)| format!("{:<12}{}", n, format_duration(*d)).dimmed().to_string())
-        .collect::<Vec<_>>()
-        .join("\n")
+/// `DUPLICATE STYLING (23) ─────` in the category colour, ruled to `width`.
+fn section_banner(cat: Category, sev: Severity, n: usize, width: usize) -> String {
+    let title = format!("{} ({n})", banner(cat));
+    let rule = "─".repeat(width.saturating_sub(diag::visible_width(&title) + 1).max(3));
+    format!("{} {}", paint(cat, sev, &title), rule.dimmed())
+}
+
+fn section_severity(findings: &[Finding], idx: &[usize]) -> Severity {
+    if idx.iter().any(|&i| findings[i].severity == Severity::Error) { Severity::Error } else { Severity::Warning }
+}
+
+/// Every finding in its own box, grouped into sections under a banner;
+/// each banner carries a dim rule. Within a section: by subcategory,
+/// then file, then line.
+fn boxes(findings: &[Finding], states: &[State], sources: &Sources, width: usize) -> String {
+    let mut out = String::new();
+    let mut first = true;
+    for cat in Category::ALL {
+        let mut idx: Vec<usize> = (0..findings.len()).filter(|&i| findings[i].category == cat).collect();
+        if idx.is_empty() {
+            continue;
+        }
+        idx.sort_by_key(|&i| {
+            let f = &findings[i];
+            let sub = cat.subs().iter().position(|s| *s == f.sub).unwrap_or(0);
+            (sub, f.locations.first().map(|l| (l.file.clone(), l.line)))
+        });
+        if !first {
+            out.push('\n');
+        }
+        first = false;
+        let _ = writeln!(out, "\n{}\n", section_banner(cat, section_severity(findings, &idx), idx.len(), width));
+        for (n, &i) in idx.iter().enumerate() {
+            if n > 0 {
+                out.push('\n');
+            }
+            out.push_str(&diag::render(&findings[i], states[i], sources, width));
+        }
+    }
+    out.push('\n');
+    out
+}
+
+/// Width of the summary box's label column: the longest label plus two.
+const LABEL_W: usize = 13;
+
+/// One summary row: `label` padded to the label column, then `value`.
+fn row(label: &str, value: impl std::fmt::Display, bold: bool) -> String {
+    let l = format!("{label:<LABEL_W$}");
+    format!("{}{value}", if bold { l.bold().to_string() } else { l.dimmed().to_string() })
+}
+
+fn phase_rows(p: &[(&str, Duration)]) -> Vec<String> {
+    p.iter().map(|(n, d)| row(n, format_duration(*d).dimmed(), false)).collect()
+}
+
+/// `21 errors · 15 warnings · 15 files scanned` and friends.
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 fn summary_box(findings: &[Finding], states: &[State], info: &RunInfo, phases: Option<&[(&str, Duration)]>) -> Table {
-    let tl = tally(findings, states, info.staged);
-    let mut lines = vec!["tidy summary".bold().to_string()];
+    let tl = tally(findings, states);
+    let dot = format!(" {} ", "·".dimmed());
+    let mut lines = vec!["tidy summary".bold().to_string(), String::new()];
     for cat in Category::ALL {
         let parts: Vec<String> = cat
             .subs()
@@ -293,38 +361,46 @@ fn summary_box(findings: &[Finding], states: &[State], info: &RunInfo, phases: O
             })
             .collect();
         if !parts.is_empty() {
-            let label = format!("{:<12}", cat.label());
-            lines.push(format!("{}{}", label.bold(), parts.join(&format!(" {} ", "·".dimmed()))));
+            lines.push(row(cat.label(), parts.join(&dot), true));
         }
     }
     lines.push(String::new());
-    lines.push(format!(
-        "{}   {}   {}",
-        format!("✖ {} error{}", tl.errors, if tl.errors == 1 { "" } else { "s" }).red().bold(),
-        format!("⚠ {} warning{}", tl.warnings, if tl.warnings == 1 { "" } else { "s" }).yellow().bold(),
-        format!("{} files scanned", info.files).dimmed()
+    lines.push(row(
+        "Result",
+        [
+            plural(tl.errors, "error", "errors").red().bold().to_string(),
+            plural(tl.warnings, "warning", "warnings").yellow().bold().to_string(),
+            format!("{} scanned", plural(info.files, "file", "files")).dimmed().to_string(),
+        ]
+        .join(&dot),
+        false,
     ));
-    if tl.applied > 0 {
-        lines.push(
-            format!("✔ {} fix{} applied", tl.applied, if tl.applied == 1 { "" } else { "es" })
-                .green()
-                .bold()
-                .to_string(),
-        );
+    let kind = if info.unsafe_fixes { "" } else { " safe" };
+    let mut fixes = Vec::new();
+    if info.dry {
+        if tl.fixable + tl.suggested > 0 {
+            fixes.push(format!("dry run: {}{kind}, {} suggested (rerun without -n)", tl.fixable, tl.suggested).green().to_string());
+        }
+    } else {
+        if tl.applied > 0 {
+            fixes.push(format!("{}{kind} applied", tl.applied).green().bold().to_string());
+        }
+        if info.restaged > 0 {
+            fixes.push(format!("{} re-staged", plural(info.restaged, "file", "files")).green().to_string());
+        }
+        if tl.suggested > 0 {
+            fixes.push(format!("{} suggested (rerun with -U)", tl.suggested).green().to_string());
+        }
+        if tl.fixable > 0 {
+            fixes.push(format!("{} skipped (see notes above)", tl.fixable).yellow().to_string());
+        }
     }
-    if tl.fixable > 0 {
-        let msg = if info.dry {
-            format!("dry run: {} fixable — rerun without --dry to apply", tl.fixable)
-        } else if info.staged && !info.writes {
-            format!("{} fixable — rerun with --staged --fix to apply", tl.fixable)
-        } else {
-            format!("{} fixable but skipped (overlapping edits) — rerun tidy", tl.fixable)
-        };
-        lines.push(msg.green().to_string());
+    if !fixes.is_empty() {
+        lines.push(row("Fixes", fixes.join(&dot), false));
     }
-    lines.push(format!("{:<12}{}", "Time", format_duration(info.elapsed)).dimmed().to_string());
+    lines.push(row("Time", format_duration(info.elapsed), false));
     if let Some(p) = phases {
-        lines.push(phase_text(p));
+        lines.extend(phase_rows(p));
     }
     let mut t = new_table();
     t.add_row(vec![lines.join("\n")]);
@@ -342,7 +418,13 @@ mod tests {
             &[("i.html", "<p class=\"a a\" style=\"text-align:center;color:#333\">x</p>")],
         );
         let f = run_all(&p);
-        let s = f.iter().map(|f| State { fixable: f.fix.is_some(), fixed: false }).collect();
+        let s = f
+            .iter()
+            .map(|f| {
+                let safe = f.fix.as_ref().map(|x| x.safety == crate::fix::Safety::Safe);
+                State { fixable: safe == Some(true), suggested: safe == Some(false), fixed: false }
+            })
+            .collect();
         (f, s)
     }
 
@@ -378,9 +460,11 @@ mod tests {
         ));
         assert!(out.contains("ERROR duplicate/props g.css:2,g.css:2 |"));
         assert!(out.contains("(auto-fixable: run tidy without --dry)"));
+        assert!(out.contains("| fix: delete the first `color: red` at line 2 (the later copy wins) (auto-fixable"));
+        assert!(out.contains("add class \"center-text\" to class (suggested fix: rerun with --unsafe-fixes)"), "{out}");
         assert_eq!(
             *lines.last().unwrap(),
-            "SUMMARY errors=3 warnings=0 files=2 fixable=2 applied=0 time_ms=42.3"
+            "SUMMARY errors=3 warnings=0 files=2 fixable=2 suggested=1 applied=0 time_ms=42.3"
         );
     }
 
@@ -390,7 +474,7 @@ mod tests {
         let out = agent(&f, &s, &info(), true);
         assert_eq!(
             out,
-            "count duplicate/classes=1\ncount duplicate/props=1\ncount use/exact=1\nSUMMARY errors=3 warnings=0 files=2 fixable=2 applied=0 time_ms=42.3\n"
+            "count duplicate/classes=1\ncount duplicate/props=1\ncount use/exact=1\nSUMMARY errors=3 warnings=0 files=2 fixable=2 suggested=1 applied=0 time_ms=42.3\n"
         );
         assert_eq!(agent(&[], &[], &info(), false), "SUMMARY clean files=2 time_ms=42.3\n");
         let mut i = info();
@@ -403,24 +487,67 @@ mod tests {
     #[test]
     fn brief_human_has_only_summary_box() {
         let (f, s) = sample();
-        let full = human(&f, &s, &info(), false);
-        let brief = human(&f, &s, &info(), true);
+        let src = Sources::default();
+        let full = human(&f, &s, &info(), View::Table, &src);
+        let brief = human(&f, &s, &info(), View::Brief, &src);
         assert!(full.contains("Error Type") && full.contains("DUPLICATE STYLING"));
+        let boxed = human(&f, &s, &info(), View::Boxes, &src);
+        assert!(boxed.contains("DUPLICATE STYLING (2) ───") && boxed.contains("╭─ DUPLICATE › classes"));
+        assert!(!boxed.contains("Error Type") && boxed.contains("tidy summary"));
         assert!(!brief.contains("Error Type") && !brief.contains("DUPLICATE STYLING"));
         assert!(brief.contains("tidy summary") && brief.contains("3 errors"));
-        assert!(brief.contains("dry run: 2 fixable"));
+        assert!(brief.contains("Fixes        dry run: 2 safe, 1 suggested (rerun without -n)"), "{brief}");
+        assert!(boxed.contains("(fixable)") && boxed.contains("(suggested fix)"));
         assert!(brief.contains("Time") && brief.contains("42.3 ms"));
-        let clean = human(&[], &[], &info(), false);
-        assert!(clean.contains("No CSS reusability issues") && clean.contains("2 files") && clean.contains("42.3 ms"));
+        let clean = human(&[], &[], &info(), View::Boxes, &src);
+        assert!(clean.contains("No reuse issues · 2 files · 42.3 ms") && clean.contains("42.3 ms"));
     }
 
     #[test]
-    fn fixed_findings_count_only_in_staged_mode() {
+    fn summary_rows_share_one_label_column_and_no_glyphs() {
+        let (f, s) = sample();
+        let mut i = info();
+        i.phases = Some(vec![("walk", Duration::from_millis(2))]);
+        let out = human(&f, &s, &i, View::Boxes, &Sources::default());
+        for glyph in ['✖', '⚠', '✔', '✓', '■', '●'] {
+            assert!(!out.contains(glyph), "glyph {glyph} in:\n{out}");
+        }
+        // Value column of a summary row, counted in chars after "│ ".
+        let col = |label: &str| {
+            let l = out
+                .lines()
+                .find(|l| l.starts_with(&format!("│ {label} ")))
+                .unwrap_or_else(|| panic!("{label}:\n{out}"));
+            let rest = &l["│ ".len()..];
+            label.chars().count() + rest[label.len()..].chars().take_while(|c| *c == ' ').count()
+        };
+        for label in ["DUPLICATE", "SHOULD USE", "Result", "Fixes", "Time", "walk"] {
+            assert_eq!(col(label), LABEL_W, "{label}:\n{out}");
+        }
+        assert!(out.contains("│ Result       3 errors · 0 warnings · 2 files scanned"), "{out}");
+    }
+
+    #[test]
+    fn agent_output_is_ascii() {
+        let p = project(
+            &[("a.css", ".a{a:1;b:2;c:3;d:4;e:5}\n.b{a:1;b:2;c:3;d:4;f:0}\n.x{color:red;color:red}\n.x{margin:0}")],
+            &[("i.html", "<p class=\"a a\" style=\"a:1;b:2;c:3;d:4\">x</p>\n<p style=\"zz:1\">y</p><style>.s{z:1}</style>")],
+        );
+        let f = run_all(&p);
+        let s: Vec<State> = f.iter().map(|f| State { fixable: f.fix.is_some(), ..Default::default() }).collect();
+        assert!(f.len() >= 5, "{}", f.len());
+        for brief in [false, true] {
+            let out = agent(&f, &s, &info(), brief);
+            assert!(out.is_ascii(), "non-ASCII agent output:\n{out}");
+        }
+    }
+
+    #[test]
+    fn fixed_findings_no_longer_count() {
         let (f, mut s) = sample();
         for st in s.iter_mut().filter(|st| st.fixable) {
             st.fixed = true;
         }
-        assert_eq!(tally(&f, &s, false), Tally { errors: 1, warnings: 0, fixable: 0, applied: 2 });
-        assert_eq!(tally(&f, &s, true).errors, 3);
+        assert_eq!(tally(&f, &s), Tally { errors: 1, warnings: 0, fixable: 0, suggested: 1, applied: 2 });
     }
 }

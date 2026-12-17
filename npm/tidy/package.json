@@ -1,0 +1,21 @@
+{
+  "name": "@izaakwhite/tidy",
+  "version": "0.0.0",
+  "description": "CSS reusability checker: finds duplicate CSS and inline styles that should use or move to existing classes. Built for pre-commit hooks.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/izaakwhite/tidy.git"
+  },
+  "homepage": "https://github.com/izaakwhite/tidy#readme",
+  "bugs": "https://github.com/izaakwhite/tidy/issues",
+  "keywords": ["css", "pre-commit", "duplicate", "static-analysis", "tailwind", "cli"],
+  "bin": {
+    "tidy": "bin/tidy.js"
+  },
+  "files": ["bin/tidy.js", "README.md", "LICENSE"],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {}
+}

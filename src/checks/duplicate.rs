@@ -1,9 +1,9 @@
 //! `duplicate/*`: repeated classes, selectors, declaration blocks, properties
 //! and near-identical rules.
 
-use super::{Category, Finding, Location, Options, Severity, decl_text, effective, similarity};
+use super::{Category, Finding, Location, Options, Project, Severity, decl_text, effective, similarity};
 use crate::css::Rule;
-use crate::fix::{Edit, Fix};
+use crate::fix::{Edit, Fix, Safety, decl_removal};
 use crate::markup::Markup;
 use crate::walk::rel;
 use colored::Colorize;
@@ -17,8 +17,30 @@ fn ctx_line(ctx: &str) -> String {
     if ctx.is_empty() { String::new() } else { format!("\n{}", ctx.dimmed()) }
 }
 
+/// The at-rule context as a dimmed note line (none when top level).
+fn ctx_note(ctx: &str) -> Vec<String> {
+    if ctx.is_empty() { Vec::new() } else { vec![ctx.dimmed().to_string()] }
+}
+
+/// `message`, `notes` and `hint` joined into the `--table` details cell.
+fn compose(message: &str, notes: &[String], hint: &str) -> String {
+    let mut s = message.to_string();
+    for n in notes {
+        s.push('\n');
+        s.push_str(n);
+    }
+    s.push('\n');
+    s.push_str(hint);
+    s
+}
+
 fn loc(r: &Rule) -> String {
     format!("{}:{}", rel(&r.file), r.line)
+}
+
+/// A rule's location, underlining its selector.
+pub fn rule_loc(r: &Rule, label: &str) -> Location {
+    Location::at(&r.file, r.line, r.span, label)
 }
 
 // ---------------------------------------------------------------- classes
@@ -67,25 +89,46 @@ pub fn classes(markups: &[Markup]) -> Vec<Finding> {
             let fix = (c.fixable && raw_tokens.len() == c.tokens.len()).then(|| Fix {
                 file: m.path.clone(),
                 edits: vec![Edit { start: s, end: e, text: deduped.join(" ") }],
+                safety: Safety::Safe,
                 description: format!("removed duplicate class {names}"),
             });
+            let message = format!("{bold_names} repeated in {attr}=\"{}\"", rendered.join(" "));
+            let hint = format!("→ {attr}=\"{}\"", deduped.join(" ")).green().to_string();
             out.push(Finding {
                 category: Category::Duplicate,
                 sub: "classes",
                 severity: Severity::Error,
-                locations: vec![Location::new(&m.path, c.line)],
+                locations: vec![Location::at(&m.path, c.line, repeat_span(raw, s, dups[0]).unwrap_or((s, e)), "repeated")],
                 summary: format!("{attr}=\"{}\" repeats {names}", c.tokens.join(" ")),
                 action: format!("set {attr}=\"{}\"", deduped.join(" ")),
-                details: format!(
-                    "{bold_names} repeated in {attr}=\"{}\"\n{}",
-                    rendered.join(" "),
-                    format!("→ {attr}=\"{}\"", deduped.join(" ")).green()
-                ),
+                details: format!("{message}\n{hint}"),
+                message,
+                notes: Vec::new(),
+                hint,
+                related: Vec::new(),
                 fix,
             });
         }
     }
     out
+}
+
+/// File span of the second occurrence of `token` in a class value `raw` that
+/// starts at byte `base`.
+fn repeat_span(raw: &str, base: usize, token: &str) -> Option<(usize, usize)> {
+    let mut seen = false;
+    let mut pos = 0;
+    for part in raw.split_whitespace() {
+        let off = pos + raw[pos..].find(part)?;
+        pos = off + part.len();
+        if part == token {
+            if seen {
+                return Some((base + off, base + pos));
+            }
+            seen = true;
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------- selectors
@@ -143,19 +186,29 @@ pub fn selectors(rules: &[Rule]) -> Vec<Finding> {
                 "→ merge into one rule".to_string(),
             )
         };
-        let mut details = format!("{} defined {}x{where_}{}", sel.bold(), rs.len(), ctx_line(ctx));
+        let message = format!("{} defined {}x{where_}", sel.bold(), rs.len());
+        let mut notes = ctx_note(ctx);
         if !identical && !conflict_text.is_empty() {
-            details.push_str(&format!("\nconflicting: {}", conflict_text.join(", ").yellow()));
+            notes.push(format!("conflicting: {}", conflict_text.join(", ").yellow()));
         }
-        details.push_str(&format!("\n{}", hint.green()));
+        let hint = hint.green().to_string();
+        let details = compose(&message, &notes, &hint);
         out.push(Finding {
             category: Category::Duplicate,
             sub: "selectors",
             severity: if identical { Severity::Error } else { Severity::Warning },
-            locations: rs.iter().map(|r| Location::new(&r.file, r.line)).collect(),
+            locations: rs
+                .iter()
+                .enumerate()
+                .map(|(i, r)| rule_loc(r, if i == 0 { "first defined here" } else { "defined again" }))
+                .collect(),
             summary,
             action,
             details,
+            message,
+            notes,
+            hint,
+            related: Vec::new(),
             fix: None,
         });
     }
@@ -211,21 +264,26 @@ pub fn blocks(rules: &[Rule], opts: &Options) -> Vec<Finding> {
             )
         };
         let names: Vec<String> = sels.iter().map(|s| s.bold().to_string()).collect();
+        let message = format!("{} — {} identical declarations", names.join(", "), decls.len());
+        let mut notes = ctx_note(ctx);
+        notes.push(body.dimmed().to_string());
+        let hint = hint.green().to_string();
         out.push(Finding {
             category: Category::Duplicate,
             sub: "blocks",
             severity,
-            locations: rs.iter().map(|r| Location::new(&r.file, r.line)).collect(),
+            locations: rs
+                .iter()
+                .enumerate()
+                .map(|(i, r)| rule_loc(r, if i == 0 { "same declarations" } else { "same declarations again" }))
+                .collect(),
             summary,
             action,
-            details: format!(
-                "{} — {} identical declarations{}\n{}\n{}",
-                names.join(", "),
-                decls.len(),
-                ctx_line(ctx),
-                body.dimmed(),
-                hint.green()
-            ),
+            details: compose(&message, &notes, &hint),
+            message,
+            notes,
+            hint,
+            related: Vec::new(),
             fix: None,
         });
     }
@@ -253,9 +311,9 @@ pub fn is_fallback(prev: &str, cur: &str) -> bool {
         || (has(cur, MODERN_UNITS) && !has(prev, MODERN_UNITS))
 }
 
-pub fn props(rules: &[Rule]) -> Vec<Finding> {
+pub fn props(project: &Project) -> Vec<Finding> {
     let mut out = Vec::new();
-    for r in rules {
+    for r in &project.rules {
         let mut last: HashMap<&str, usize> = HashMap::new();
         for (i, d) in r.decls.iter().enumerate() {
             let Some(prev_i) = last.insert(d.prop.as_str(), i) else { continue };
@@ -264,14 +322,14 @@ pub fn props(rules: &[Rule]) -> Vec<Finding> {
                 (
                     Severity::Error,
                     format!("{} sets `{}: {}` twice (lines {} and {}); redundant", r.selector, d.prop, d.value, prev.line, d.line),
-                    format!("delete `{}: {}` at line {}", d.prop, d.value, d.line),
+                    format!("delete the first `{}: {}` at line {} (the later copy wins)", d.prop, d.value, prev.line),
                     format!(
-                        "{} {{ {}: {}; {} }}\n{}",
+                        "{} {{ {}; {}: {} }}\n{}",
                         r.selector.bold(),
+                        format!("{}: {}", d.prop, d.value).red().strikethrough(),
                         d.prop,
                         d.value,
-                        format!("{}: {}", d.prop, d.value).red().strikethrough(),
-                        format!("→ redundant: delete line {}", d.line).green()
+                        format!("→ redundant: delete line {}", prev.line).green()
                     ),
                 )
             } else if is_fallback(&prev.value, &d.value) {
@@ -294,15 +352,65 @@ pub fn props(rules: &[Rule]) -> Vec<Finding> {
                     ),
                 )
             };
+            let (labels, message, hint) = if severity == Severity::Error {
+                (
+                    ["redundant", "kept"],
+                    format!("{} sets {} twice", r.selector.bold(), format!("{}: {}", d.prop, d.value).bold()),
+                    format!(
+                        "{} {} {}",
+                        "→ redundant: delete".green(),
+                        format!("{}: {}", d.prop, d.value).red().strikethrough(),
+                        format!("at line {}", prev.line).green()
+                    ),
+                )
+            } else {
+                (
+                    ["overridden", "wins"],
+                    format!(
+                        "{} sets {} twice ({} then {})",
+                        r.selector.bold(),
+                        d.prop.bold(),
+                        prev.value,
+                        d.value.bold()
+                    ),
+                    format!(
+                        "{} {} {}",
+                        "→ overridden: delete".green(),
+                        format!("{}: {}", prev.prop, prev.value).red().strikethrough(),
+                        format!("at line {}", prev.line).green()
+                    ),
+                )
+            };
+            // Removing the earlier of two identical declarations cannot change
+            // rendering: the later one already wins.
+            let fix = (severity == Severity::Error && prev.span != (0, 0))
+                .then(|| project.source(&r.file))
+                .flatten()
+                .map(|src| {
+                    let (start, end) = decl_removal(src, prev.span);
+                    Fix {
+                        file: r.file.clone(),
+                        edits: vec![Edit { start, end, text: String::new() }],
+                        safety: Safety::Safe,
+                        description: format!("removed duplicate `{}: {}` at line {}", prev.prop, prev.value, prev.line),
+                    }
+                });
+            let decl_loc = |x: &crate::css::Decl, label: &str| {
+                if x.span == (0, 0) { Location::new(&r.file, x.line) } else { Location::at(&r.file, x.line, x.span, label) }
+            };
             out.push(Finding {
                 category: Category::Duplicate,
                 sub: "props",
                 severity,
-                locations: vec![Location::new(&r.file, prev.line), Location::new(&r.file, d.line)],
+                locations: vec![decl_loc(prev, labels[0]), decl_loc(d, labels[1])],
                 summary: format!("{summary}{}", ctx_suffix(&r.context)),
                 action,
                 details: format!("{details}{}", ctx_line(&r.context)),
-                fix: None,
+                message,
+                notes: ctx_note(&r.context),
+                hint,
+                related: Vec::new(),
+                fix,
             });
         }
     }
@@ -356,16 +464,21 @@ pub fn partial(rules: &[Rule], opts: &Options) -> Vec<Finding> {
             for p in props {
                 match (a.get(p), b.get(p)) {
                     (Some(x), Some(y)) if x == y => {}
-                    (x, y) => diffs.push(format!("{p}: {} vs {}", x.unwrap_or(&"—"), y.unwrap_or(&"—"))),
+                    (x, y) => diffs.push(format!("{p}: {} vs {}", x.unwrap_or(&"(none)"), y.unwrap_or(&"(none)"))),
                 }
             }
             let union = shared_props.len() + diffs.len();
             let pct = (sim * 100.0).round();
+            let message = format!("{} ≈ {} — {shared}/{union} shared ({pct}%)", ra.selector.bold(), rb.selector.bold());
+            let mut notes = ctx_note(&ra.context);
+            notes.push(format!("shared: {}", shared_props.join(", ").dimmed()));
+            notes.push(format!("differs: {}", diffs.join(", ").yellow()));
+            let hint = "→ extract the shared declarations into one class".green().to_string();
             out.push(Finding {
                 category: Category::Duplicate,
                 sub: "partial",
                 severity: Severity::Warning,
-                locations: vec![Location::new(&ra.file, ra.line), Location::new(&rb.file, rb.line)],
+                locations: vec![rule_loc(ra, "similar rule"), rule_loc(rb, "similar rule")],
                 summary: format!(
                     "{} and {} share {shared}/{union} declarations ({pct}%){}; differ in {}",
                     ra.selector,
@@ -378,15 +491,11 @@ pub fn partial(rules: &[Rule], opts: &Options) -> Vec<Finding> {
                     decl_text(shared_props.iter().map(|p| (*p, a[p]))),
                     diffs.iter().map(|d| d.split(':').next().unwrap_or("")).collect::<Vec<_>>().join(", ")
                 ),
-                details: format!(
-                    "{} ≈ {} — {shared}/{union} shared ({pct}%){}\nshared: {}\ndiffers: {}\n{}",
-                    ra.selector.bold(),
-                    rb.selector.bold(),
-                    ctx_line(&ra.context),
-                    shared_props.join(", ").dimmed(),
-                    diffs.join(", ").yellow(),
-                    "→ extract the shared declarations into one class".green()
-                ),
+                details: compose(&message, &notes, &hint),
+                message,
+                notes,
+                hint,
+                related: Vec::new(),
                 fix: None,
             });
         }
@@ -407,6 +516,7 @@ mod tests {
         let f = classes(&p.markups);
         assert_eq!(f.len(), 2);
         assert!(f[0].summary.contains("\"card\""));
+        assert_eq!(f[0].fix.as_ref().unwrap().safety, Safety::Safe);
         let (out, ok) = apply_to_str(src, &[f[0].fix.as_ref().unwrap()]);
         assert!(ok[0]);
         assert!(out.starts_with(r#"<div class="card shadow">"#));
@@ -456,11 +566,26 @@ mod tests {
             )],
             &[],
         );
-        let f = props(&p.rules);
+        let f = props(&p);
         assert_eq!(f.len(), 2);
         assert_eq!(f[0].severity, Severity::Error);
         assert_eq!(f[1].severity, Severity::Warning);
         assert!(f[1].summary.contains("(0 then 10px), first is overridden"));
+    }
+
+    #[test]
+    fn identical_props_fix_removes_the_earlier_copy() {
+        let css = ".w {\n  margin-top: 0;\n  margin: 10px;\n  margin-top: 0;\n}\n.o { color: red; color: blue }\n";
+        let p = project(&[("a.css", css)], &[]);
+        let f = props(&p);
+        assert_eq!(f.len(), 2);
+        let fix = f[0].fix.as_ref().expect("identical duplicate is fixable");
+        assert_eq!(fix.safety, Safety::Safe);
+        assert!(f[1].fix.is_none(), "overridden values are report-only");
+        let (out, ok) = apply_to_str(css, &[fix]);
+        assert!(ok[0]);
+        // The later copy wins over the shorthand, so it is the one kept.
+        assert_eq!(out, ".w {\n  margin: 10px;\n  margin-top: 0;\n}\n.o { color: red; color: blue }\n");
     }
 
     #[test]

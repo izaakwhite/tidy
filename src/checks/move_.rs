@@ -1,5 +1,6 @@
 //! `move/*`: styling that should live in a stylesheet.
 
+use super::use_::style_loc;
 use super::{Category, Finding, Location, Severity, decl_compact, decl_text};
 use crate::markup::{InlineStyle, Markup};
 use colored::Colorize;
@@ -8,22 +9,26 @@ use colored::Colorize;
 pub fn inline_finding(m: &Markup, style: &InlineStyle) -> Finding {
     let pairs = || style.decls.iter().map(|d| (d.prop.as_str(), d.value.as_str()));
     let body = decl_text(pairs());
+    let hint = format!("→ move {{ {body} }} into a stylesheet class").green().to_string();
     Finding {
         category: Category::Move,
         sub: "inline",
         severity: Severity::Warning,
-        locations: vec![Location::new(&m.path, style.line)],
+        locations: vec![style_loc(m, style, "no matching class")],
         summary: format!("inline style {} matches no existing class", decl_compact(pairs())),
         action: format!(
             "create a class with {{ {body} }} in a stylesheet, add it to {} and remove the style attribute",
             m.kind.class_attr()
         ),
         details: format!(
-            "{}\n{}\n{}",
+            "{}\n{}\n{hint}",
             &m.src[style.span.0..style.span.1],
             "no existing class matches".dimmed(),
-            format!("→ move {{ {body} }} into a stylesheet class").green()
         ),
+        message: format!("inline style {} matches no existing class", decl_compact(pairs()).bold()),
+        notes: Vec::new(),
+        hint,
+        related: Vec::new(),
         fix: None,
     }
 }
@@ -41,28 +46,32 @@ pub fn style_blocks(markups: &[Markup]) -> Vec<Finding> {
             }
             let list = if sels.is_empty() { "no rules".to_string() } else { sels.join(", ") };
             let bold: Vec<String> = sels.iter().map(|s| s.bold().to_string()).collect();
+            let message = format!(
+                "<style> defines {}",
+                if bold.is_empty() { "no rules".dimmed().to_string() } else { bold.join(", ") }
+            );
+            let hint = "→ move to a stylesheet".green().to_string();
             out.push(Finding {
                 category: Category::Move,
                 sub: "style-block",
                 severity: Severity::Warning,
-                locations: vec![Location::new(&m.path, b.line)],
+                locations: vec![Location::at(&m.path, b.line, b.span, "move to a stylesheet")],
                 summary: format!("<style> block in markup defines {list}"),
                 action: format!(
                     "move the rules for {list} into a stylesheet, link it, and delete the <style> block at line {}",
                     b.line
                 ),
-                details: format!(
-                    "<style> defines {}\n{}",
-                    if bold.is_empty() { "no rules".dimmed().to_string() } else { bold.join(", ") },
-                    "→ move to a stylesheet".green()
-                ),
+                details: format!("{message}\n{hint}"),
+                message,
+                notes: Vec::new(),
+                hint,
+                related: Vec::new(),
                 fix: None,
             });
         }
     }
     out
 }
-
 #[cfg(test)]
 mod tests {
     use super::super::testutil::*;

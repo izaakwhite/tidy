@@ -10,11 +10,21 @@ pub struct Edit {
     pub text: String,
 }
 
+/// How risky a fix is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Safety {
+    /// Cannot change rendering; applied by default.
+    Safe,
+    /// May change rendering; applied only with `--unsafe-fixes`.
+    Unsafe,
+}
+
 /// A group of edits to one file that must be applied together.
 #[derive(Debug, Clone)]
 pub struct Fix {
     pub file: PathBuf,
     pub edits: Vec<Edit>,
+    pub safety: Safety,
     /// Human readable, e.g. "removed duplicate class `card`".
     pub description: String,
 }
@@ -60,9 +70,56 @@ pub fn apply_to_str(src: &str, fixes: &[&Fix]) -> (String, Vec<bool>) {
     (out, applied)
 }
 
+/// The byte range to delete to remove the declaration at `span` (its trimmed
+/// `prop: value` text) together with its `;` and trailing blanks. A
+/// declaration alone on its line takes the whole line, newline included, so
+/// the surrounding formatting is untouched.
+pub fn decl_removal(src: &str, span: (usize, usize)) -> (usize, usize) {
+    let b = src.as_bytes();
+    let (start, mut end) = span;
+    let blank = |c: u8| c == b' ' || c == b'\t';
+    let mut i = end;
+    while i < b.len() && blank(b[i]) {
+        i += 1;
+    }
+    if b.get(i) == Some(&b';') {
+        end = i + 1;
+    }
+    while end < b.len() && blank(b[end]) {
+        end += 1;
+    }
+    let line_start = src[..start].rfind('\n').map_or(0, |p| p + 1);
+    let alone_before = b[line_start..start].iter().all(|&c| blank(c));
+    let newline = match (b.get(end), b.get(end + 1)) {
+        (Some(b'\n'), _) => Some(end + 1),
+        (Some(b'\r'), Some(b'\n')) => Some(end + 2),
+        _ => None,
+    };
+    match newline {
+        Some(nl) if alone_before => (line_start, nl),
+        _ => (start, end),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decl_removal_keeps_formatting() {
+        let css = ".w {\n  color: red;\n  color: red;\n}\n";
+        let s = css.find("color").unwrap();
+        let (a, b) = decl_removal(css, (s, s + "color: red".len()));
+        let mut out = css.to_string();
+        out.replace_range(a..b, "");
+        assert_eq!(out, ".w {\n  color: red;\n}\n");
+        let css = ".w{color:red ; color:red}";
+        let (a, b) = decl_removal(css, (3, 12));
+        assert_eq!(&css[a..b], "color:red ; ");
+        let crlf = "a {\r\n\tx: 1;\r\n\tx: 1;\r\n}";
+        let (a, b) = decl_removal(crlf, (6, 10));
+        assert_eq!(&crlf[a..b], "\tx: 1;\r\n");
+    }
 
     fn fix(edits: &[(usize, usize, &str)]) -> Fix {
         Fix {
@@ -72,6 +129,7 @@ mod tests {
                 .map(|&(start, end, t)| Edit { start, end, text: t.into() })
                 .collect(),
             description: String::new(),
+            safety: Safety::Safe,
         }
     }
 

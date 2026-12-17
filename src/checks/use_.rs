@@ -1,8 +1,9 @@
 //! `use/*`: inline styles that duplicate (all or most of) an existing class.
 
 use super::{Category, Finding, Location, Options, Severity, decl_compact, decl_text, effective, similarity};
+use super::duplicate::rule_loc;
 use crate::css::Rule;
-use crate::fix::{Edit, Fix};
+use crate::fix::{Edit, Fix, Safety};
 use crate::markup::{ClassAttr, InlineStyle, Markup, StyleKind};
 use crate::walk::rel;
 use colored::Colorize;
@@ -120,6 +121,11 @@ pub fn element_class<'m>(m: &'m Markup, style: &InlineStyle) -> Option<&'m Class
         .find(|c| c.value_span.0 > tag_start && c.value_span.0 < tag_end)
 }
 
+/// An inline style's location, underlining the whole attribute.
+pub fn style_loc(m: &Markup, style: &InlineStyle, label: impl Into<String>) -> Location {
+    Location::at(&m.path, style.line, style.span, label)
+}
+
 fn style_text(m: &Markup, style: &InlineStyle) -> String {
     m.src[style.span.0..style.span.1].to_string()
 }
@@ -154,6 +160,9 @@ fn exact_fix(m: &Markup, style: &InlineStyle, name: &str) -> Option<Fix> {
     Some(Fix {
         file: m.path.clone(),
         edits,
+        // An inline style beats any selector, so swapping it for a class can
+        // change rendering (an overriding rule, or a stylesheet not loaded).
+        safety: Safety::Unsafe,
         description: format!("replaced inline style with class \"{name}\""),
     })
 }
@@ -182,26 +191,35 @@ pub fn exact_finding(m: &Markup, style: &InlineStyle, defs: &[&ClassDef]) -> Fin
         )
     };
     let fix = exact_fix(m, style, def.name);
+    let also = if alts.is_empty() { String::new() } else { format!(" {}", format!("also: {}", alts.join(", ")).dimmed()) };
+    let hint = if already {
+        "→ element already has the class: drop the inline style".green().to_string()
+    } else {
+        format!("→ use .{}", def.name).green().to_string()
+    };
     let details = format!(
-        "{}\nidentical to {} {}{}\n{}",
+        "{}\nidentical to {} {}{also}\n{hint}",
         style_text(m, style).strikethrough(),
         format!(".{}", def.name).bold(),
         format!("({})", def.location()).dimmed(),
-        if alts.is_empty() { String::new() } else { format!(" {}", format!("also: {}", alts.join(", ")).dimmed()) },
-        if already {
-            "→ element already has the class: drop the inline style".green()
-        } else {
-            format!("→ use .{}", def.name).green()
-        }
     );
+    let message = if already {
+        format!("inline style repeats {}, which the element already has{also}", format!(".{}", def.name).bold())
+    } else {
+        format!("inline style is identical to {}{also}", format!(".{}", def.name).bold())
+    };
     Finding {
         category: Category::Use,
         sub: "exact",
         severity: Severity::Error,
-        locations: vec![Location::new(&m.path, style.line)],
+        locations: vec![style_loc(m, style, format!("same as .{}", def.name))],
         summary,
         action,
         details,
+        message,
+        notes: Vec::new(),
+        hint,
+        related: vec![rule_loc(def.rule, "defined here")],
         fix,
     }
 }
@@ -266,13 +284,31 @@ pub fn partial_finding(m: &Markup, style: &InlineStyle, mat: &Match) -> Finding 
         }
         _ => unreachable!("partial_finding called with an exact/none match"),
     };
+    // details = style text, headline, notes..., hint (one per line).
+    let lines: Vec<&str> = details.lines().collect();
+    let def = match mat {
+        Match::Superset { def, .. } | Match::Similar { def, .. } => *def,
+        _ => unreachable!(),
+    };
+    let label = match mat {
+        Match::Superset { .. } => format!("contains .{}", def.name),
+        _ => format!("similar to .{}", def.name),
+    };
     Finding {
         category: Category::Use,
         sub: "partial",
         severity: Severity::Warning,
-        locations: vec![Location::new(&m.path, style.line)],
+        locations: vec![style_loc(m, style, label)],
         summary,
         action,
+        // The class location is shown as a snippet, so drop it from the headline.
+        message: format!(
+            "inline style {}",
+            lines[1].replace(&format!(" {}", format!("({})", def.location()).dimmed()), "")
+        ),
+        notes: lines[2..lines.len() - 1].iter().map(|s| s.to_string()).collect(),
+        hint: lines[lines.len() - 1].to_string(),
+        related: vec![rule_loc(def.rule, "defined here")],
         details,
         fix: None,
     }
@@ -297,6 +333,7 @@ mod tests {
         let (out, ok) = apply_to_str(html, &fixes);
         assert_eq!(ok, vec![true, true]);
         assert!(out.starts_with(r#"<div class="announcement center-text">a</div>"#), "{out}");
+        assert!(fixes.iter().all(|x| x.safety == crate::fix::Safety::Unsafe), "use/exact is only suggested");
         assert!(out.contains(r#"<p class="center-text">b</p>"#), "{out}");
     }
 

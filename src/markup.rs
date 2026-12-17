@@ -83,6 +83,8 @@ pub struct InlineStyle {
 #[derive(Debug, Clone)]
 pub struct StyleBlock {
     pub line: usize,
+    /// Byte span of the opening `<style ...>` tag.
+    pub span: (usize, usize),
     pub rules: Vec<Rule>,
 }
 
@@ -199,9 +201,11 @@ pub fn extract(path: &Path, src: String, kind: MarkupKind) -> Markup {
             } else {
                 Syntax::Css
             };
-            let rules = css::parse(body.as_str(), path, lines.line(body.start()), syntax);
+            let rules = css::parse_at(body.as_str(), path, lines.line(body.start()), body.start(), syntax);
+            let whole = caps.get(0).unwrap();
             blocks.push(StyleBlock {
-                line: lines.line(caps.get(0).unwrap().start()),
+                line: lines.line(whole.start()),
+                span: (whole.start(), body.start()),
                 rules,
             });
         }
@@ -344,7 +348,7 @@ pub fn parse_jsx_style(obj: &str, line: usize) -> Option<Vec<Decl>> {
         if value.is_empty() {
             continue;
         }
-        decls.push(Decl { prop, value, line });
+        decls.push(Decl { prop, value, line, span: (0, 0) });
     }
     Some(decls)
 }

@@ -3,16 +3,20 @@
 mod checks;
 mod cli;
 mod css;
+mod diag;
 mod fix;
 mod git;
 mod markup;
 mod report;
+mod theme;
+mod update;
 mod walk;
 
 use checks::{Finding, Options, Project, Selection};
 use clap::Parser;
 use cli::Cli;
 use colored::Colorize;
+use fix::Safety;
 use report::{RunInfo, State};
 use std::collections::{BTreeMap, HashSet};
 use std::io::IsTerminal;
@@ -70,6 +74,11 @@ fn in_scope(scope: &Option<Scope>, p: &Path) -> bool {
 
 fn run(cli: &Cli) -> Result<ExitCode, String> {
     setup_color(cli);
+    if cli.update {
+        // The only networked path; it never scans.
+        update::run(cli.dry)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let started = Instant::now();
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
 
@@ -95,6 +104,7 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
         }
     }
     let mut scope = (!file_args.is_empty()).then(|| Scope::new(&file_args, &dir_args));
+    let mut staged_root: Option<PathBuf> = None;
 
     if cli.staged {
         let probe = dir_args
@@ -111,8 +121,9 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
             .collect();
         if files.is_empty() {
             let info = RunInfo { elapsed: started.elapsed(), ..Default::default() };
-            return Ok(finish(cli, &[], &[], &info, &[]));
+            return Ok(finish(cli, &[], &[], &info, &[], &diag::Sources::default()));
         }
+        staged_root = Some(root.clone());
         index_roots = vec![root];
         scope = Some(Scope { files, dirs: Vec::new() });
     }
@@ -134,7 +145,10 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
             }
         };
         match *kind {
-            Kind::Style(syntax) => project.rules.extend(css::parse(&src, path, 1, syntax)),
+            Kind::Style(syntax) => {
+                project.rules.extend(css::parse(&src, path, 1, syntax));
+                project.styles.insert(path.clone(), src);
+            }
             Kind::Markup(mk) => {
                 let m = markup::extract(path, src, mk);
                 for b in &m.blocks {
@@ -157,15 +171,21 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
 
     // ---- fixes (never outside the report scope)
     let t = Instant::now();
-    let writes = !cli.dry && (!cli.staged || cli.fix);
+    let writes = !cli.dry;
     let mut states: Vec<State> = findings
         .iter()
-        .map(|f| State {
-            fixable: f.fix.as_ref().is_some_and(|x| in_scope(&scope, &x.file)),
-            fixed: false,
+        .map(|f| {
+            let fx = f.fix.as_ref().filter(|x| in_scope(&scope, &x.file));
+            let safe = fx.is_some_and(|x| x.safety == Safety::Safe);
+            State {
+                fixable: fx.is_some() && (safe || cli.unsafe_fixes),
+                suggested: fx.is_some() && !safe && !cli.unsafe_fixes,
+                ..Default::default()
+            }
         })
         .collect();
     let mut notes = Vec::new();
+    let mut restaged_files = 0;
     if writes {
         let mut by_file: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
         for (i, f) in findings.iter().enumerate() {
@@ -173,35 +193,46 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
                 by_file.entry(fx.file.clone()).or_default().push(i);
             }
         }
-        let mut written = Vec::new();
         for (file, idx) in by_file {
-            let Some(m) = project.markups.iter().find(|m| m.path == file) else { continue };
+            let Some(src) = project.source(&file) else { continue };
+            let shown = walk::rel(&file);
+            // A partially staged file is left alone: fixing and re-staging it
+            // would also stage the unstaged changes.
+            if let Some(root) = &staged_root
+                && git::has_unstaged(root, &file)?
+            {
+                let msg = format!("skipped auto-fix for {shown} (has unstaged changes); stage or stash them and re-run");
+                notes.push(if cli.agent { format!("NOTE {msg}") } else { msg.yellow().bold().to_string() });
+                continue;
+            }
             let fixes: Vec<&fix::Fix> = idx.iter().filter_map(|&i| findings[i].fix.as_ref()).collect();
-            let (new_src, applied) = fix::apply_to_str(&m.src, &fixes);
+            let (new_src, applied) = fix::apply_to_str(src, &fixes);
             if !applied.contains(&true) {
                 continue;
             }
-            std::fs::write(&file, new_src).map_err(|e| format!("writing {}: {e}", walk::rel(&file)))?;
+            std::fs::write(&file, new_src).map_err(|e| format!("writing {shown}: {e}"))?;
+            let restaged = match &staged_root {
+                Some(root) => {
+                    git::add(root, &file)?;
+                    true
+                }
+                None => false,
+            };
             for ((&i, fx), ok) in idx.iter().zip(&fixes).zip(applied) {
                 if ok {
                     states[i].fixed = true;
                     let line = findings[i].locations.first().map_or(0, |l| l.line);
-                    notes.push(fix_note(cli, &format!("{}:{line}", walk::rel(&file)), &fx.description));
+                    notes.push(fix_note(cli, &format!("{shown}:{line}"), &fx.description, restaged));
                 }
             }
-            written.push(walk::rel(&file));
-        }
-        if cli.staged && !written.is_empty() {
-            let cmd = format!("git add {}", written.join(" "));
-            notes.push(if cli.agent {
-                format!("NOTE fixed files must be re-staged: {cmd}")
-            } else {
-                format!(
-                    "{} {}",
-                    "⚠ fixes were written to the working tree; re-stage these files:".yellow().bold(),
-                    cmd.bold()
-                )
-            });
+            restaged_files += usize::from(restaged);
+            if restaged {
+                notes.push(if cli.agent {
+                    format!("NOTE fixed & re-staged: {shown}")
+                } else {
+                    format!("{} {}", "fixed & re-staged:".green().bold(), shown.bold())
+                });
+            }
         }
     }
     let t_fix = t.elapsed();
@@ -209,27 +240,43 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
     let info = RunInfo {
         files: files.len(),
         dry: cli.dry,
-        staged: cli.staged,
-        writes,
+        unsafe_fixes: cli.unsafe_fixes,
+        restaged: restaged_files,
         elapsed: started.elapsed(),
         phases: cli
             .timings
             .then(|| vec![("walk", t_walk), ("parse", t_parse), ("checks", t_checks), ("fixes", t_fix)]),
     };
-    Ok(finish(cli, &findings, &states, &info, &notes))
+    // Snippets show the source as parsed (before any fixes were written).
+    let mut sources = diag::Sources::default();
+    for (p, s) in &project.styles {
+        sources.add(p, s.as_str());
+    }
+    for m in &project.markups {
+        sources.add(&m.path, m.src.as_str());
+    }
+    Ok(finish(cli, &findings, &states, &info, &notes, &sources))
 }
 
-fn fix_note(cli: &Cli, loc: &str, desc: &str) -> String {
+fn fix_note(cli: &Cli, loc: &str, desc: &str, restaged: bool) -> String {
+    let re = if restaged { " (re-staged)" } else { "" };
     if cli.agent {
-        format!("FIXED {loc} | {desc}")
+        format!("FIXED {loc} | {desc}{re}")
     } else {
-        format!("{} {} {desc}", "✔ fixed".green().bold(), loc.dimmed())
+        format!("{} {} {desc}{}", "fixed".green().bold(), loc.dimmed(), re.dimmed())
     }
 }
 
 /// Print the report and compute the exit code.
-fn finish(cli: &Cli, findings: &[Finding], states: &[State], info: &RunInfo, notes: &[String]) -> ExitCode {
-    let t = report::tally(findings, states, info.staged);
+fn finish(
+    cli: &Cli,
+    findings: &[Finding],
+    states: &[State],
+    info: &RunInfo,
+    notes: &[String],
+    sources: &diag::Sources,
+) -> ExitCode {
+    let t = report::tally(findings, states);
     let failed = t.errors > 0 || (cli.strict && t.warnings > 0);
     if !(findings.is_empty() && cli.quiet) {
         for n in notes {
@@ -238,7 +285,14 @@ fn finish(cli: &Cli, findings: &[Finding], states: &[State], info: &RunInfo, not
         let out = if cli.agent {
             report::agent(findings, states, info, cli.brief)
         } else {
-            report::human(findings, states, info, cli.brief)
+            let view = if cli.brief {
+                report::View::Brief
+            } else if cli.table {
+                report::View::Table
+            } else {
+                report::View::Boxes
+            };
+            report::human(findings, states, info, view, sources)
         };
         print!("{out}");
     }

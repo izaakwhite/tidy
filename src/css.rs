@@ -41,6 +41,9 @@ pub struct Decl {
     /// Normalised value (see [`normalize_value`]).
     pub value: String,
     pub line: usize,
+    /// Byte span of the trimmed `prop: value` text in the file. `(0, 0)` for
+    /// inline styles, which are located by their attribute's span instead.
+    pub span: (usize, usize),
 }
 
 #[derive(Debug, Clone)]
@@ -52,6 +55,8 @@ pub struct Rule {
     pub decls: Vec<Decl>,
     pub file: PathBuf,
     pub line: usize,
+    /// Byte span of the selector prelude in the file.
+    pub span: (usize, usize),
 }
 
 /// Replace comments with spaces, preserving byte offsets and newlines.
@@ -239,7 +244,7 @@ pub fn parse_decl(text: &str, line: usize) -> Option<Decl> {
     } else {
         prop.to_ascii_lowercase()
     };
-    Some(Decl { prop, value, line })
+    Some(Decl { prop, value, line, span: (0, 0) })
 }
 
 /// Parse a `;`-separated declaration list such as a `style=""` attribute.
@@ -253,6 +258,12 @@ pub fn parse_decl_list(text: &str, line: usize) -> Vec<Decl> {
 /// Parse a stylesheet. `base_line` is the line number of the first byte of
 /// `src` in `file` (1 for whole files, >1 for `<style>` blocks).
 pub fn parse(src: &str, file: &Path, base_line: usize, syntax: Syntax) -> Vec<Rule> {
+    parse_at(src, file, base_line, 0, syntax)
+}
+
+/// [`parse`] for a slice starting at byte `base_offset` of `file` (a `<style>`
+/// block), so recorded spans are offsets into the whole file.
+pub fn parse_at(src: &str, file: &Path, base_line: usize, base_offset: usize, syntax: Syntax) -> Vec<Rule> {
     let clean = strip_comments(src, syntax.line_comments());
     let parser = Parser {
         text: &clean,
@@ -260,6 +271,7 @@ pub fn parse(src: &str, file: &Path, base_line: usize, syntax: Syntax) -> Vec<Ru
         lines: LineIndex::new(&clean),
         file,
         base_line,
+        base_offset,
     };
     let mut out = Vec::new();
     parser.block(0, clean.len(), None, "", &mut out);
@@ -272,6 +284,7 @@ struct Parser<'a> {
     lines: LineIndex,
     file: &'a Path,
     base_line: usize,
+    base_offset: usize,
 }
 
 const CONDITIONAL_AT_RULES: &[&str] = &["media", "supports", "container", "layer", "document", "scope"];
@@ -323,7 +336,10 @@ impl Parser<'_> {
 
     fn decl(&self, from: usize, to: usize) -> Option<Decl> {
         let start = self.skip_ws(from, to);
-        parse_decl(&self.text[start..to], self.line(start))
+        let end = start + self.text[start..to].trim_end().len();
+        let mut d = parse_decl(&self.text[start..to], self.line(start))?;
+        d.span = (self.base_offset + start, self.base_offset + end);
+        Some(d)
     }
 
     /// Scan `start..end`. Nested rules are pushed to `out`; declarations found
@@ -409,6 +425,7 @@ impl Parser<'_> {
             return;
         }
         let line = self.line(pre_start);
+        let span = (self.base_offset + pre_start, self.base_offset + pre_start + prelude.len());
         if let Some(rest) = prelude.strip_prefix('@') {
             let name: String = rest
                 .chars()
@@ -429,6 +446,7 @@ impl Parser<'_> {
                         decls: inner,
                         file: self.file.to_path_buf(),
                         line,
+                        span,
                     });
                 }
                 out.extend(inner_out);
@@ -462,6 +480,7 @@ impl Parser<'_> {
                 decls,
                 file: self.file.to_path_buf(),
                 line,
+                span,
             });
         }
         out.extend(nested_out);

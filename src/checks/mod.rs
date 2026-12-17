@@ -9,8 +9,8 @@ use crate::cli::{Cli, DUP_SUBS, MOVE_SUBS, USE_SUBS};
 use crate::css::{Decl, Rule};
 use crate::fix::Fix;
 use crate::markup::Markup;
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Category {
@@ -59,11 +59,20 @@ pub enum Severity {
 pub struct Location {
     pub file: PathBuf,
     pub line: usize,
+    /// Byte span in the file to underline in the boxed view, if known.
+    pub span: Option<(usize, usize)>,
+    /// Short caret label for the boxed view, e.g. `overridden`.
+    pub label: String,
 }
 
 impl Location {
     pub fn new(file: &std::path::Path, line: usize) -> Self {
-        Location { file: file.to_path_buf(), line }
+        Location { file: file.to_path_buf(), line, span: None, label: String::new() }
+    }
+
+    /// A location with an underlined byte span and a caret label.
+    pub fn at(file: &std::path::Path, line: usize, span: (usize, usize), label: impl Into<String>) -> Self {
+        Location { file: file.to_path_buf(), line, span: Some(span), label: label.into() }
     }
 }
 
@@ -77,8 +86,18 @@ pub struct Finding {
     pub summary: String,
     /// Plain-text, mechanical action to resolve it (no ANSI).
     pub action: String,
-    /// Styled multi-line details for the table view.
+    /// Styled multi-line details for the `--table` view.
     pub details: String,
+    /// Styled headline for the boxed view.
+    pub message: String,
+    /// Styled extra lines for the boxed view (context, conflicts, ...).
+    pub notes: Vec<String>,
+    /// Styled `→ ...` suggestion for the boxed view.
+    pub hint: String,
+    /// Extra snippets shown in the boxed view only (e.g. the class a `use/*`
+    /// inline style matches). Not part of `locations`: no effect on scope or
+    /// `--agent` output.
+    pub related: Vec<Location>,
     pub fix: Option<Fix>,
 }
 
@@ -95,6 +114,18 @@ pub struct Project {
     /// Rules from stylesheets and from `<style>` blocks in markup.
     pub rules: Vec<Rule>,
     pub markups: Vec<Markup>,
+    /// Stylesheet sources by path (markup sources live in `markups`).
+    pub styles: HashMap<PathBuf, String>,
+}
+
+impl Project {
+    /// Source text of an indexed file.
+    pub fn source(&self, path: &Path) -> Option<&str> {
+        self.styles
+            .get(path)
+            .map(String::as_str)
+            .or_else(|| self.markups.iter().find(|m| m.path == path).map(|m| m.src.as_str()))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -184,7 +215,7 @@ pub fn run(project: &Project, opts: &Options, sel: &Selection) -> Vec<Finding> {
         out.extend(duplicate::blocks(&project.rules, opts));
     }
     if sel.enabled(Duplicate, "props") {
-        out.extend(duplicate::props(&project.rules));
+        out.extend(duplicate::props(project));
     }
     if sel.enabled(Duplicate, "partial") {
         out.extend(duplicate::partial(&project.rules, opts));
@@ -238,6 +269,7 @@ pub(crate) mod testutil {
         for (name, src) in css_files {
             let syntax = Syntax::from_ext(name.rsplit('.').next().unwrap()).unwrap();
             p.rules.extend(css::parse(src, Path::new(name), 1, syntax));
+            p.styles.insert(Path::new(name).to_path_buf(), src.to_string());
         }
         for (name, src) in markup_files {
             let kind = MarkupKind::from_ext(name.rsplit('.').next().unwrap()).unwrap();
