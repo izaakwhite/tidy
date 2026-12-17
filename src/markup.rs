@@ -101,6 +101,23 @@ pub struct InlineStyle {
     /// `sx` only: nested selector entries (`&:hover`, `@media ...`) were
     /// skipped; `decls` holds only the top-level literal declarations.
     pub nested: bool,
+    /// The class attribute of the same element, if there is exactly one.
+    /// Computed from `span` alone, so it works for any style attribute kind.
+    pub element_classes: Option<ElementClasses>,
+}
+
+/// The `class` / `className` attribute on the element that carries an inline
+/// style (see [`InlineStyle::element_classes`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ElementClasses {
+    /// Index into [`Markup::classes`].
+    pub index: usize,
+    /// Static class tokens (same as `Markup::classes[index].tokens`).
+    pub tokens: Vec<String>,
+    /// Byte span of the class attribute value (inside the quotes).
+    pub span: (usize, usize),
+    /// Byte span of the whole enclosing tag, `<` to `>` inclusive.
+    pub tag: (usize, usize),
 }
 
 #[derive(Debug, Clone)]
@@ -206,6 +223,7 @@ pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64)
                 kind: StyleKind::JsxObject,
                 dynamic,
                 nested: false,
+                element_classes: None,
             });
         } else {
             let value = caps.get(2).or_else(|| caps.get(3)).unwrap();
@@ -219,6 +237,7 @@ pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64)
                 kind: StyleKind::Attr,
                 dynamic,
                 nested: false,
+                element_classes: None,
             });
         }
     }
@@ -245,9 +264,16 @@ pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64)
                 kind: StyleKind::Sx,
                 dynamic,
                 nested,
+                element_classes: None,
             });
         }
         styles.sort_by_key(|s| s.span.0);
+    }
+
+    // After every style kind (sx included) is collected: link each style to
+    // the class attribute of its own element.
+    for style in &mut styles {
+        style.element_classes = element_classes(&src, style.span.0, &classes);
     }
 
     let mut blocks = Vec::new();
@@ -282,6 +308,114 @@ pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64)
         styles,
         blocks,
     }
+}
+
+/// A start tag found around some byte offset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tag {
+    /// Byte span, `<` to `>` inclusive.
+    pub span: (usize, usize),
+    /// Byte ranges inside the tag that are quoted values or `{...}`
+    /// expressions; anything outside them is at the tag's top level.
+    nested: Vec<(usize, usize)>,
+}
+
+impl Tag {
+    /// Element name, e.g. `div`, `Box`, `my-widget`.
+    pub fn name<'s>(&self, src: &'s str) -> &'s str {
+        tag_name(src, self.span)
+    }
+
+    /// Whether `pos` is at the tag's top level (where attribute names are),
+    /// not inside a quoted value or a `{...}` expression.
+    pub fn is_top_level(&self, pos: usize) -> bool {
+        pos > self.span.0 && pos < self.span.1 && !self.nested.iter().any(|&(a, b)| pos >= a && pos < b)
+    }
+}
+
+/// Element name of the start tag spanning `tag` (e.g. [`ElementClasses::tag`]).
+pub fn tag_name(src: &str, tag: (usize, usize)) -> &str {
+    let rest = &src[tag.0 + 1..tag.1];
+    let end = rest
+        .find(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.')))
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
+/// Scan the start tag whose `<` is at `open`, honouring quoted values and
+/// JSX / Svelte `{...}` expressions. `None` if it is not a start tag, or is
+/// unterminated or unbalanced.
+fn scan_tag(src: &str, open: usize) -> Option<Tag> {
+    let b = src.as_bytes();
+    if !b.get(open + 1).is_some_and(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let mut nested = Vec::new();
+    let mut i = open + 1;
+    while i < b.len() {
+        match b[i] {
+            q @ (b'"' | b'\'') => {
+                let close = src[i + 1..].find(q as char)? + i + 1;
+                nested.push((i, close + 1));
+                i = close + 1;
+                continue;
+            }
+            b'{' => {
+                let close = match_brace(src, i)?;
+                nested.push((i, close + 1));
+                i = close + 1;
+                continue;
+            }
+            b'}' | b'<' => return None,
+            b'>' => return Some(Tag { span: (open, i + 1), nested }),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The start tag enclosing the attribute that begins at `pos`: the nearest
+/// `<name` before it whose tag, scanned forwards, holds `pos` at its top
+/// level. A `<` inside a quoted value or an expression is passed over, since
+/// its candidate tag does not hold `pos` at the top level.
+pub fn enclosing_tag(src: &str, pos: usize) -> Option<Tag> {
+    let mut end = pos;
+    for _ in 0..64 {
+        let open = src[..end].rfind('<')?;
+        if let Some(tag) = scan_tag(src, open)
+            && tag.span.1 > pos
+            && tag.is_top_level(pos)
+        {
+            return Some(tag);
+        }
+        end = open;
+    }
+    None
+}
+
+/// Start of the attribute name whose value starts at `value_start`
+/// (`class="x"`, `className={"x"}`, ...).
+fn attr_name_start(src: &str, value_start: usize) -> usize {
+    let before = src[..value_start].trim_end_matches(['"', '\'', '`', '{', ' ', '\t', '\r', '\n']);
+    let before = before.strip_suffix('=').unwrap_or(before).trim_end();
+    before.trim_end_matches(|c: char| c.is_ascii_alphanumeric()).len()
+}
+
+/// The single top-level class attribute on the tag enclosing `pos`. `None`
+/// when there is no enclosing tag, no class attribute, or more than one.
+fn element_classes(src: &str, pos: usize, classes: &[ClassAttr]) -> Option<ElementClasses> {
+    let tag = enclosing_tag(src, pos)?;
+    let mut found = classes.iter().enumerate().filter(|(_, c)| {
+        c.value_span.0 > tag.span.0
+            && c.value_span.1 < tag.span.1
+            && tag.is_top_level(attr_name_start(src, c.value_span.0))
+    });
+    let (index, c) = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    Some(ElementClasses { index, tokens: c.tokens.clone(), span: c.value_span, tag: tag.span })
 }
 
 /// Replace `${ ... }` expressions in a template literal with spaces.
@@ -651,6 +785,59 @@ mod tests {
         assert_eq!(s.decls[1].value, "12px");
         let m = ex("<div style={{ color: c }}/>", MarkupKind::Jsx);
         assert!(m.styles[0].dynamic);
+    }
+
+    fn assoc(src: &str, kind: MarkupKind) -> Vec<Option<Vec<String>>> {
+        ex(src, kind).styles.iter().map(|s| s.element_classes.as_ref().map(|e| e.tokens.clone())).collect()
+    }
+
+    fn toks(t: &[&str]) -> Option<Vec<String>> {
+        Some(t.iter().map(|s| s.to_string()).collect())
+    }
+
+    #[test]
+    fn element_association_html() {
+        let src = r#"<p class="a b" style="color: red">x</p><p style="color: blue" class="c">y</p><i style="margin:0">z</i>"#;
+        assert_eq!(assoc(src, MarkupKind::Html), vec![toks(&["a", "b"]), toks(&["c"]), None]);
+        let m = ex(src, MarkupKind::Html);
+        let e = m.styles[0].element_classes.as_ref().unwrap();
+        assert_eq!(e.index, 0);
+        assert_eq!(&src[e.span.0..e.span.1], "a b");
+        assert_eq!(&src[e.tag.0..e.tag.1], r#"<p class="a b" style="color: red">"#);
+    }
+
+    #[test]
+    fn element_association_jsx_braces_and_quotes() {
+        let src = r#"<div onClick={() => a > b && go("<x>")} title="a > b" className="t" style={{ color: 'red' }}>
+  <span className={"u v"} data-x='>' style={{ margin: 0 }}/>
+  <b render={<i className="inner"/>} style={{ padding: 0 }}/>
+</div>"#;
+        assert_eq!(assoc(src, MarkupKind::Jsx), vec![toks(&["t"]), toks(&["u", "v"]), None]);
+    }
+
+    #[test]
+    fn element_association_multiline_and_self_closing() {
+        let src = "<Box\n  className=\"card\"\n  data-a=\"1\"\n  style={{ color: 'red' }}\n/>\n<img\n  style=\"width: 10px\"\n  class=\"pic\" />";
+        assert_eq!(assoc(src, MarkupKind::Jsx), vec![toks(&["card"]), toks(&["pic"])]);
+        let m = ex(src, MarkupKind::Jsx);
+        let e = m.styles[0].element_classes.as_ref().unwrap();
+        assert!(src[e.tag.0..e.tag.1].ends_with("/>"));
+    }
+
+    #[test]
+    fn element_association_none_cases() {
+        // No class attribute on the element, even if a neighbour has one.
+        assert_eq!(assoc(r#"<p class="a"></p><p style="color:red"></p>"#, MarkupKind::Html), vec![None]);
+        // Two class attributes: ambiguous.
+        assert_eq!(assoc(r#"<p class="a" class="b" style="color:red"></p>"#, MarkupKind::Html), vec![None]);
+    }
+
+    #[test]
+    fn element_association_vue_and_svelte() {
+        let vue = r#"<template><div :class="{ on: x > 1 }" class="row" @click="n > 0 && go()" style="color: red"></div></template>"#;
+        assert_eq!(assoc(vue, MarkupKind::Vue), vec![toks(&["row"])]);
+        let svelte = r#"<div class:active={x > 1} class="row" on:click={() => n++} style="color: red"></div>"#;
+        assert_eq!(assoc(svelte, MarkupKind::Svelte), vec![toks(&["row"])]);
     }
 
     #[test]

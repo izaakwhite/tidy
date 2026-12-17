@@ -114,7 +114,7 @@ Without `-n`, `tidy` reports and applies safe fixes.
 | Short | Long | Meaning |
 |---|---|---|
 | `-n` | `--dry` | Report only, write nothing (with `--update`: only check) |
-| `-m[=SUBS]` | `--move` | "Should move" checks: `inline`, `style-block` |
+| `-m[=SUBS]` | `--move` | "Should move" checks: `inline`, `style-block`, `important` |
 | `-u[=SUBS]` | `--use` | "Should use" checks: `exact`, `partial` |
 | `-d[=SUBS]` | `--duplicate` | Duplicate checks: `classes`, `selectors`, `blocks`, `props`, `partial` |
 | `-r <0-1>` | `--threshold` | Similarity ratio for partial matches (default `0.75`) |
@@ -162,6 +162,7 @@ tidy -nq                     # report only, silent when clean
 | `use/partial` | warning | none | Inline style contains all of `.center-text` plus `font-weight: bold` |
 | `move/inline` | warning | none | `style="margin-top: 37px"` matches no class |
 | `move/style-block` | warning | none | `<style>` in `.html/.htm/.php/.erb/.hbs/.twig` (SFC styles in Vue, Svelte, Astro are fine) |
+| `move/important` | warning | none | `.title { color: red !important }` beats `style={{ color: 'blue' }}` on the same element: the style is split across two places |
 
 MUI `sx={{ ... }}` props in `.jsx/.tsx/.js/.ts` are checked like inline
 styles and reported as `sx`: `sx={{ p: 2 }}` equal to `.pad-2 { padding: 16px }`
@@ -172,6 +173,11 @@ even with `-U`.
 `duplicate/props` skips deliberate fallbacks: vendor values
 (`display: -webkit-box; display: flex`) and a later `var()`, `calc()`,
 gradient, `clamp()`, `dvh` and similar.
+
+`move/important` is a "style fight": a class rule uses `!important` to beat an
+inline style on the same element and property, or an inline `!important` beats
+a class rule. Keep the property in one place. `!important` on its own
+(utilities, resets, third-party overrides) is never flagged.
 
 ### Fix safety
 
@@ -409,6 +415,16 @@ offline. Errors exit with `2`.
 - Skipped: dynamic styles (any non-literal JSX or template value), comments
   (`/* */`, plus `//` in SCSS/Less), `@keyframes`, `@font-face` and `@import`.
   SCSS `&` nesting is resolved.
+- `move/important` links an inline style to the `class`/`className` attribute
+  of the same tag (HTML, JSX/TSX, Vue, Svelte; quotes and `{...}` expressions
+  are honoured, and an element with two class attributes is skipped). A rule
+  matches when the last compound of its selector holds the element's classes
+  (`.title`, `.card .title`, `div.title`, `.title:hover`). Pseudo-class
+  variants are reported as lower confidence, naming the state; pseudo-elements
+  are ignored. Only the same property counts (`margin` does not fight
+  `margin-top`). When the class reaches the element through an expression
+  (`className={cx('banner', x)}`, `styles.banner`, `:class`, `class:banner`),
+  the finding is reported once at the `!important` rule.
 
 ## Development
 
