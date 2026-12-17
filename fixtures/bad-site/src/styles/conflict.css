@@ -1,0 +1,19 @@
+.pill {
+  padding: 2px 6px;
+  text-transform: uppercase;
+}
+
+.tag-tight {
+  padding: 1px 3px;
+  font-variant: small-caps;
+}
+
+.frame {
+  border-radius: 2px;
+  outline-offset: 2px;
+}
+
+.btn--large {
+  padding: 12px 24px;
+  font-size: 18px;
+}
