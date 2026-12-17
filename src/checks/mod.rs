@@ -2,6 +2,7 @@
 //! `-d/-u/-m` flags happens here.
 
 pub mod duplicate;
+pub mod important;
 pub mod move_;
 pub mod use_;
 
@@ -248,6 +249,9 @@ pub fn run(project: &Project, opts: &Options, sel: &Selection) -> Vec<Finding> {
                 }
             }
         }
+    }
+    if sel.enabled(Move, "important") {
+        out.extend(important::fights(project));
     }
     if sel.enabled(Move, "style-block") {
         out.extend(move_::style_blocks(&project.markups));

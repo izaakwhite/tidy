@@ -2,7 +2,7 @@ use clap::Parser;
 use clap::builder::PossibleValuesParser;
 use std::path::PathBuf;
 
-pub const MOVE_SUBS: &[&str] = &["inline", "style-block"];
+pub const MOVE_SUBS: &[&str] = &["inline", "style-block", "important"];
 pub const USE_SUBS: &[&str] = &["exact", "partial"];
 pub const DUP_SUBS: &[&str] = &["classes", "selectors", "blocks", "props", "partial"];
 
@@ -18,9 +18,11 @@ const AFTER_HELP: &str = "\
   -u, --use[=exact,partial]
         exact      inline style identical to an existing .class    (suggested fix)
         partial    inline style contains / closely resembles a .class
-  -m, --move[=inline,style-block]
+  -m, --move[=inline,style-block,important]
         inline       inline style with no matching class -> move to a stylesheet
         style-block  <style> block in .html/.php/.erb/.hbs/.twig -> move to a stylesheet
+        important    stylesheet !important fighting an inline style on the same
+                     element (or inline !important vs a class): keep it in one place
 
 \x1b[1mFIXES\x1b[0m
   Safe fixes cannot change rendering and are applied on every run, --staged
@@ -72,12 +74,12 @@ pub struct Cli {
     #[arg(short = 'n', long)]
     pub dry: bool,
 
-    /// "Should move" checks [subs: inline, style-block]
+    /// "Should move" checks [subs: inline, style-block, important]
     #[arg(
         short = 'm', long = "move", value_name = "SUBS",
         num_args = 0..=1, require_equals = true, value_delimiter = ',',
         default_missing_value = "all",
-        value_parser = PossibleValuesParser::new(["all", "inline", "style-block"]),
+        value_parser = PossibleValuesParser::new(["all", "inline", "style-block", "important"]),
         hide_possible_values = true,
     )]
     pub move_: Option<Vec<String>>,
