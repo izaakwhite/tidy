@@ -80,7 +80,11 @@ pub fn parse_sha256(text: &str, name: &str) -> Option<String> {
 
 /// Whether `exe` was installed by npm / yarn / pnpm.
 pub fn npm_installed(exe: &Path) -> bool {
-    exe.components().any(|c| c.as_os_str().eq_ignore_ascii_case("node_modules"))
+    // Split on both separators: a Windows-style path must be recognised on any OS
+    // (and Path::components only splits on '/' off Windows).
+    exe.to_string_lossy()
+        .split(['/', '\\'])
+        .any(|c| c.eq_ignore_ascii_case("node_modules"))
 }
 
 /// Whether `exe` lives in cargo's bin directory (installed with `cargo install`).

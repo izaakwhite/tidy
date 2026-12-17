@@ -28,11 +28,28 @@ pub fn absolute(p: &Path) -> PathBuf {
     std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-/// Comparison key: absolute, `/`-separated, case-folded on Windows.
+/// Comparison key: real path (symlinks, `..` and Windows 8.3 short names such as
+/// `RUNNER~1` resolved) when the path exists, else absolute; `/`-separated and
+/// case-folded on Windows. Without resolving, git's long paths and a short or
+/// symlinked cwd never compare equal (e.g. macOS `/var` vs `/private/var`).
 pub fn key(p: &Path) -> String {
-    let s = absolute(p).to_string_lossy().replace('\\', "/");
+    let real = std::fs::canonicalize(p).map(strip_verbatim).unwrap_or_else(|_| absolute(p));
+    let s = real.to_string_lossy().replace('\\', "/");
     let s = s.trim_end_matches('/').to_string();
     if cfg!(windows) { s.to_lowercase() } else { s }
+}
+
+/// `canonicalize` on Windows returns `\\?\C:\...` / `\\?\UNC\server\share\...`;
+/// turn those back into ordinary paths so they compare with everything else.
+fn strip_verbatim(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p
+    }
 }
 
 /// Is `path` equal to or inside `dir` (both given as [`key`]s)?
@@ -43,9 +60,17 @@ pub fn key_within(path: &str, dir: &str) -> bool {
 /// Display path: relative to the current directory when possible, `/`-separated.
 pub fn rel(path: &Path) -> String {
     let abs = absolute(path);
+    let real = |p: &Path| std::fs::canonicalize(p).map(strip_verbatim).ok();
     let shown = std::env::current_dir()
         .ok()
-        .and_then(|cwd| abs.strip_prefix(&cwd).ok().map(Path::to_path_buf))
+        .and_then(|cwd| {
+            // Plain prefix first; then real paths, so a short (8.3) or symlinked
+            // cwd still matches the long paths git reports.
+            abs.strip_prefix(&cwd).ok().map(Path::to_path_buf).or_else(|| {
+                let (p, c) = (real(&abs)?, real(&cwd)?);
+                p.strip_prefix(&c).ok().map(Path::to_path_buf)
+            })
+        })
         .unwrap_or(abs);
     shown.to_string_lossy().replace('\\', "/")
 }
