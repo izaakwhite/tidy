@@ -1,0 +1,5 @@
+/* Classes that MUI sx props in SxPanel.tsx translate to. */
+
+.pad-2 {
+  padding: 16px;
+}

@@ -83,3 +83,28 @@ Paths are relative to `fixtures/bad-site/`.
 | move/inline | 3 flagged + 1 dynamic skip |
 | move/style-block | 1 |
 | clean/should-not-flag | 17 entries |
+
+## sx prop (SxPanel.tsx)
+
+MUI `sx={{ ... }}` objects in `src/components/SxPanel.tsx`, translated with the default theme (spacing 8px). `src/styles/sx.css` adds `.pad-2` as a target and creates no other findings. These are on top of the counts above.
+
+| # | Category | File | Line | Description |
+|---|----------|------|------|-------------|
+| S1 | use/exact | src/components/SxPanel.tsx | 6 | `sx={{ textAlign: 'center', color: '#333' }}` equals `.center-text` (global.css:14) |
+| S2 | use/exact | src/components/SxPanel.tsx | 7 | `sx={{ display: 'flex', gap: 1 }}`: `gap: 1` is 8px, so it equals `.flex-row` (legacy.css:39) |
+| S3 | use/partial (superset) | src/components/SxPanel.tsx | 10 | `sx={{ color: '#6B7280', fontSize: 14, fontWeight: 500 }}`: `.muted` plus `font-weight: 500` (`fontSize: 14` is 14px) |
+| S4 | use/exact | src/components/SxPanel.tsx | 11 | `sx={{ p: 2 }}` is `padding: 16px`, equal to `.pad-2` (sx.css:3) |
+| S5 | move/inline | src/components/SxPanel.tsx | 12 | `sx={{ mt: 3, mx: 'auto', maxWidth: 0.5 }}` is `margin-top: 24px; margin-left: auto; margin-right: auto; max-width: 50%`, matches nothing |
+| S6 | SKIP (dynamic) | src/components/SxPanel.tsx | 13 | `sx={{ color: 'text.secondary', p: { xs: 1, md: 2 } }}`: palette token and responsive value, the whole sx is skipped |
+| S7 | SKIP (dynamic) | src/components/SxPanel.tsx | 14 | `sx={{ bgcolor: active ? '#fff' : '#000' }}`: expression value, skipped |
+| S8 | use/exact (nested ignored) | src/components/SxPanel.tsx | 15 | `sx={{ textAlign: 'right', '&:hover': { ... } }}`: the `&:hover` entry is ignored, `text-align: right` equals `.text-right` (legacy.css:44); the message says "nested selectors ignored" |
+| S9 | clean/should-not-flag | src/components/SxPanel.tsx | 16 | `sx={{ '&:hover': { opacity: 0.8 } }}`: only nested selectors, nothing left to check |
+| S10 | clean/should-not-flag | src/components/SxPanel.tsx | 5 | `className="sx-panel"` |
+
+sx findings are report-only: none of them has a fix, even with `-U`.
+
+| Category | Count (sx only) |
+|----------|-----------------|
+| use/exact | 4 (S1, S2, S4, S8) |
+| use/partial | 1 (S3) |
+| move/inline | 1 (S5) + 2 dynamic skips |
