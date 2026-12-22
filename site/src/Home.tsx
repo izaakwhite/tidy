@@ -94,7 +94,7 @@ export function Home() {
             You already{" "}
             <span className="relative inline-block text-flag">
               wrote
-              <PaintStreak className="absolute top-[-0.06em] -left-[11%] -z-10 h-[1.3em] w-[140%] max-w-none -rotate-6" />
+              <PaintStreak className="absolute top-[-0.17em] -left-[13%] -z-10 h-[1.5em] w-[146%] max-w-none -rotate-5" />
             </span>{" "}
             that class.
           </h1>
