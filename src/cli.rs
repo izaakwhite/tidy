@@ -22,7 +22,8 @@ const AFTER_HELP: &str = "\
         exact      inline style identical to an existing .class    (suggested fix)
         partial    inline style contains / closely resembles a .class
   -m, --move[=inline,style-block,important]
-        inline       inline style with no matching class -> move to a stylesheet
+        inline       inline style / sx with no matching class, repeated with the same
+                     declarations -> one shared class (--single-use: single ones too)
         style-block  <style> block in .html/.php/.erb/.hbs/.twig -> move to a stylesheet
         important    stylesheet !important fighting an inline style on the same
                      element (or inline !important vs a class): keep it in one place
@@ -49,6 +50,7 @@ const AFTER_HELP: &str = "\
   tidy -nb                      counts only: the summary box, no per-finding boxes
   tidy -na                      one plain line per finding with a concrete fix, for AI agents
   tidy -ab                      SUMMARY line + `count category/sub=N` lines
+  tidy --baseline               accept today's findings; report only new ones from now on
   tidy --update                 update tidy to the latest GitHub release (-n: only check)
 
 \x1b[1mAGENT FORMAT\x1b[0m (-a/--agent: no colour, no tables, sorted by file then line)
@@ -82,6 +84,9 @@ pub struct Cli {
         hide_possible_values = true,
     )]
     pub move_: Option<Vec<String>>,
+
+    #[arg(long = "single-use", help = "Also report move/inline for inline styles and sx used only once (by default only repeated ones)")]
+    pub single_use: bool,
 
     #[arg(
         help = "\"Should use\" checks [subs: exact, partial]",
@@ -124,6 +129,9 @@ pub struct Cli {
     #[arg(short = 's', long, help = "Pre-commit mode: only report findings that touch files staged in git; safe fixes are applied and the fixed files re-staged")]
     pub staged: bool,
 
+    #[arg(long, conflicts_with_all = ["staged", "update", "paths", "move_", "use_", "dup"], help = "Record current findings in tidy-baseline.json so later runs report only new ones; applies no fixes")]
+    pub baseline: bool,
+
     #[arg(long, hide = true, help = "Accepted for compatibility; --staged now applies safe fixes by itself")]
     pub fix: bool,
 
@@ -153,6 +161,9 @@ pub struct Cli {
 
     #[arg(long, help = "Update tidy to the latest GitHub release (with -n/--dry: only check)")]
     pub update: bool,
+
+    #[arg(long = "include-generated", help = "Also scan minified files (a .min. name or very long lines), which are skipped by default")]
+    pub include_generated: bool,
 }
 
 fn parse_threshold(s: &str) -> Result<f64, String> {

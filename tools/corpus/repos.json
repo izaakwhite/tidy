@@ -1,0 +1,13 @@
+{
+  "lobsters": "https://github.com/lobsters/lobsters",
+  "bookstack": "https://github.com/BookStackApp/BookStack",
+  "elk": "https://github.com/elk-zone/elk",
+  "material-kit-react": "https://github.com/minimal-ui-kit/material-kit-react",
+  "taxonomy": "https://github.com/shadcn-ui/taxonomy",
+  "realworld-svelte": "https://github.com/sveltejs/realworld",
+  "astro-paper": "https://github.com/satnaing/astro-paper",
+  "casper": "https://github.com/TryGhost/Casper",
+  "symfony-demo": "https://github.com/symfony/demo",
+  "bootstrap": "https://github.com/twbs/bootstrap",
+  "mantine-ui": "https://github.com/mantinedev/ui.mantine.dev"
+}

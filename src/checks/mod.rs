@@ -4,10 +4,12 @@ pub mod important;
 pub mod move_;
 pub mod use_;
 
+use crate::check_name::CheckName;
 use crate::cli::{Cli, DUP_SUBS, MOVE_SUBS, USE_SUBS};
 use crate::css::{Decl, Rule};
 use crate::fix::Fix;
 use crate::markup::Markup;
+use crate::suppress::Suppressions;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -98,6 +100,7 @@ pub struct Project {
     pub rules: Vec<Rule>,
     pub markups: Vec<Markup>,
     pub styles: HashMap<PathBuf, String>,
+    pub suppressions: Suppressions,
 }
 
 impl Project {
@@ -114,11 +117,12 @@ pub struct Options {
     pub threshold: f64,
     pub min_decls: usize,
     pub tw_prefix: String,
+    pub single_use: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { threshold: 0.75, min_decls: 2, tw_prefix: String::new() }
+        Options { threshold: 0.75, min_decls: 2, tw_prefix: String::new(), single_use: false }
     }
 }
 
@@ -127,6 +131,7 @@ pub struct Selection {
     dup: Option<Vec<String>>,
     use_: Option<Vec<String>>,
     move_: Option<Vec<String>>,
+    disabled: Vec<CheckName>,
 }
 
 impl Selection {
@@ -136,19 +141,37 @@ impl Selection {
     }
 
     pub fn from_cli(cli: &Cli) -> Self {
-        Selection { dup: cli.dup.clone(), use_: cli.use_.clone(), move_: cli.move_.clone() }
+        Selection { dup: cli.dup.clone(), use_: cli.use_.clone(), move_: cli.move_.clone(), disabled: Vec::new() }
     }
 
-    pub fn enabled(&self, cat: Category, sub: &str) -> bool {
-        if self.dup.is_none() && self.use_.is_none() && self.move_.is_none() {
-            return true;
-        }
-        let subs = match cat {
+    pub fn disabling(mut self, checks: Vec<CheckName>) -> Self {
+        self.disabled = checks.into_iter().filter(|c| !self.requests(c)).collect();
+        self
+    }
+
+    fn flag(&self, cat: Category) -> &Option<Vec<String>> {
+        match cat {
             Category::Duplicate => &self.dup,
             Category::Use => &self.use_,
             Category::Move => &self.move_,
-        };
-        subs.as_ref()
+        }
+    }
+
+    fn requests(&self, check: &CheckName) -> bool {
+        self.flag(check.category)
+            .as_ref()
+            .is_some_and(|v| check.sub.is_none_or(|sub| v.iter().any(|s| s == sub)))
+    }
+
+    pub fn enabled(&self, cat: Category, sub: &str) -> bool {
+        if self.disabled.iter().any(|c| c.covers(cat, sub)) {
+            return false;
+        }
+        if self.dup.is_none() && self.use_.is_none() && self.move_.is_none() {
+            return true;
+        }
+        self.flag(cat)
+            .as_ref()
             .is_some_and(|v| v.is_empty() || v.iter().any(|s| s == "all" || s == sub))
     }
 }
@@ -213,6 +236,7 @@ pub fn run(project: &Project, opts: &Options, sel: &Selection) -> Vec<Finding> {
     let want_use = sel.enabled(Use, "exact") || sel.enabled(Use, "partial");
     if want_use || sel.enabled(Move, "inline") {
         let index = use_::ClassIndex::new(&project.rules);
+        let mut unmatched = Vec::new();
         for m in &project.markups {
             for style in &m.styles {
                 if style.dynamic || style.decls.is_empty() {
@@ -226,7 +250,7 @@ pub fn run(project: &Project, opts: &Options, sel: &Selection) -> Vec<Finding> {
                     }
                     use_::Match::None => {
                         if sel.enabled(Move, "inline") {
-                            out.push(move_::inline_finding(m, style));
+                            unmatched.push((m, style));
                         }
                     }
                     partial => {
@@ -237,6 +261,11 @@ pub fn run(project: &Project, opts: &Options, sel: &Selection) -> Vec<Finding> {
                 }
             }
         }
+        let (ignored, active): (Vec<_>, Vec<_>) = unmatched
+            .into_iter()
+            .partition(|(m, style)| project.suppressions.hides(&m.path, style.line, Move, "inline"));
+        out.extend(move_::inline_findings(active, opts.single_use));
+        out.extend(move_::inline_findings(ignored, opts.single_use));
     }
     if sel.enabled(Move, "important") {
         out.extend(important::fights(project));
@@ -278,6 +307,10 @@ pub(crate) mod testutil {
         run(p, &Options::default(), &Selection::all())
     }
 
+    pub fn run_single_use(p: &Project) -> Vec<Finding> {
+        run(p, &Options { single_use: true, ..Options::default() }, &Selection::all())
+    }
+
     pub fn subs(findings: &[Finding]) -> Vec<String> {
         findings.iter().map(|f| format!("{}/{}", f.category.slug(), f.sub)).collect()
     }
@@ -297,6 +330,21 @@ mod tests {
         assert!(!s.enabled(Category::Use, "exact"));
         let s = Selection { use_: Some(vec!["all".into()]), ..Default::default() };
         assert!(s.enabled(Category::Use, "partial"));
+    }
+
+    #[test]
+    fn disabled_checks_yield_only_to_checks_named_on_the_cli() {
+        let names = |v: &[&str]| v.iter().map(|s| CheckName::parse(s).unwrap()).collect::<Vec<_>>();
+        let config = names(&["move", "duplicate/partial"]);
+        let s = Selection::all().disabling(config.clone());
+        assert!(!s.enabled(Category::Move, "inline") && !s.enabled(Category::Duplicate, "partial"));
+        assert!(s.enabled(Category::Duplicate, "props"));
+        let bare = Selection { dup: Some(vec!["all".into()]), ..Default::default() }.disabling(config.clone());
+        assert!(!bare.enabled(Category::Duplicate, "partial"));
+        let named = Selection { dup: Some(vec!["partial".into()]), ..Default::default() }.disabling(config.clone());
+        assert!(named.enabled(Category::Duplicate, "partial"));
+        let category = Selection { move_: Some(vec!["all".into()]), ..Default::default() }.disabling(config);
+        assert!(category.enabled(Category::Move, "inline"));
     }
 
     #[test]

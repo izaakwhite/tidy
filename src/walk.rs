@@ -26,9 +26,19 @@ pub fn absolute(p: &Path) -> PathBuf {
 
 pub fn key(p: &Path) -> String {
     let real = std::fs::canonicalize(p).map(strip_verbatim).unwrap_or_else(|_| absolute(p));
-    let s = real.to_string_lossy().replace('\\', "/");
-    let s = s.trim_end_matches('/').to_string();
+    normalized(&real).trim_end_matches('/').to_string()
+}
+
+fn normalized(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
     if cfg!(windows) { s.to_lowercase() } else { s }
+}
+
+fn child_key(root: &Path, root_key: &str, child: &Path) -> String {
+    match child.strip_prefix(root) {
+        Ok(tail) => format!("{root_key}/{}", normalized(tail)),
+        Err(_) => key(child),
+    }
 }
 
 fn strip_verbatim(p: PathBuf) -> PathBuf {
@@ -80,6 +90,7 @@ pub fn walk(roots: &[PathBuf], excludes: &[String]) -> Result<Vec<(PathBuf, Kind
                 .map_err(|e| format!("invalid --exclude `{glob}`: {e}"))?;
         }
         let overrides = ob.build().map_err(|e| e.to_string())?;
+        let root_key = key(&root);
         let walker = WalkBuilder::new(&root)
             .overrides(overrides)
             .require_git(false)
@@ -101,7 +112,7 @@ pub fn walk(roots: &[PathBuf], excludes: &[String]) -> Result<Vec<(PathBuf, Kind
             }
             let path = entry.into_path();
             if let Some(kind) = classify(&path)
-                && seen.insert(key(&path))
+                && seen.insert(child_key(&root, &root_key, &path))
             {
                 out.push((path, kind));
             }
@@ -122,6 +133,18 @@ mod tests {
         assert_eq!(classify(Path::new("x.twig")), Some(Kind::Markup(MarkupKind::Template)));
         assert_eq!(classify(Path::new("x.rs")), None);
         assert_eq!(classify(Path::new("Makefile")), None);
+    }
+
+    #[test]
+    fn walked_files_get_the_same_key_as_named_files() {
+        let dir = std::env::temp_dir().join(format!("tidy-walk-{}", std::process::id()));
+        let file = dir.join("Sub").join("A.css");
+        std::fs::create_dir_all(dir.join("Sub")).unwrap();
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(child_key(&dir, &key(&dir), &file), key(&file));
+        let found = walk(&[dir.clone(), dir.join("Sub"), file.clone()], &[]).unwrap();
+        assert_eq!(found.len(), 1, "overlapping roots list a file once");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

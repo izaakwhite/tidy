@@ -1,33 +1,43 @@
+mod baseline;
+mod check_name;
 mod checks;
 mod class_value;
 mod cli;
+mod comments;
+mod config;
 mod css;
 mod diag;
 mod fix;
+mod generated;
 mod git;
+mod load;
 mod markup;
 mod report;
+mod suppress;
 mod tailwind;
 mod theme;
 mod update;
 mod walk;
 
-use checks::{Finding, Options, Project, Selection};
-use clap::Parser;
+use checks::{Finding, Options, Selection};
+use clap::{ArgMatches, CommandFactory, FromArgMatches};
 use cli::Cli;
 use colored::Colorize;
 use fix::Safety;
 use report::{RunInfo, State};
-use std::collections::{BTreeMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
-use walk::{Kind, key, key_within};
+use suppress::Suppressions;
+use walk::{key, key_within};
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match run(&cli) {
+    let matches = Cli::command().get_matches();
+    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    match run(&mut cli, &matches) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("tidy: error: {e}");
@@ -50,6 +60,7 @@ fn setup_color(cli: &Cli) {
 struct Scope {
     files: HashSet<String>,
     dirs: Vec<String>,
+    known: RefCell<HashMap<PathBuf, bool>>,
 }
 
 impl Scope {
@@ -57,10 +68,20 @@ impl Scope {
         Scope {
             files: files.iter().map(|f| key(f)).collect(),
             dirs: dirs.iter().map(|d| key(d)).collect(),
+            known: RefCell::default(),
         }
     }
 
     fn contains(&self, p: &Path) -> bool {
+        if let Some(&known) = self.known.borrow().get(p) {
+            return known;
+        }
+        let inside = self.resolve(p);
+        self.known.borrow_mut().insert(p.to_path_buf(), inside);
+        inside
+    }
+
+    fn resolve(&self, p: &Path) -> bool {
         let k = key(p);
         self.files.contains(&k) || self.dirs.iter().any(|d| key_within(&k, d))
     }
@@ -70,7 +91,7 @@ fn in_scope(scope: &Option<Scope>, p: &Path) -> bool {
     scope.as_ref().is_none_or(|s| s.contains(p))
 }
 
-fn run(cli: &Cli) -> Result<ExitCode, String> {
+fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
     setup_color(cli);
     if cli.update {
         update::run(cli.dry)?;
@@ -78,6 +99,21 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
     }
     let started = Instant::now();
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let config = config::discover(&cwd)?;
+    if let Some(config) = &config {
+        config.apply(cli, matches);
+    }
+    let repo_root = config::repo_root(&cwd);
+    let home = config.as_ref().map(|c| c.dir.clone()).or_else(|| repo_root.clone()).unwrap_or_else(|| cwd.clone());
+    let fingerprint_root = repo_root.unwrap_or_else(|| home.clone());
+    let baseline_file = home.join(baseline::FILE_NAME);
+    let known = if cli.baseline { None } else { baseline::load(&baseline_file)? };
+    let excluder = config.as_ref().map(config::Config::excluder).transpose()?;
+    let disabled = config.map(|c| c.disable).unwrap_or_default();
+    if cli.baseline {
+        cli.paths = vec![home.clone()];
+    }
+    let cli = &*cli;
 
     let mut file_args = Vec::new();
     let mut dir_args = Vec::new();
@@ -121,37 +157,19 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
         }
         staged_root = Some(root.clone());
         index_roots = vec![root];
-        scope = Some(Scope { files, dirs: Vec::new() });
+        scope = Some(Scope { files, dirs: Vec::new(), known: RefCell::default() });
     }
 
     let t = Instant::now();
-    let files = walk::walk(&index_roots, &cli.exclude)?;
+    let mut files = walk::walk(&index_roots, &cli.exclude)?;
+    if let Some(excluder) = &excluder {
+        files.retain(|(path, _)| !excluder.excludes(path));
+    }
     let t_walk = t.elapsed();
 
     let t = Instant::now();
-    let mut project = Project::default();
-    for (path, kind) in &files {
-        let src = match std::fs::read_to_string(path) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("tidy: warning: skipping {}: {e}", walk::rel(path));
-                continue;
-            }
-        };
-        match *kind {
-            Kind::Style(syntax) => {
-                project.rules.extend(css::parse(&src, path, 1, syntax));
-                project.styles.insert(path.clone(), src);
-            }
-            Kind::Markup(mk) => {
-                let m = markup::extract_with(path, src, mk, cli.sx_spacing);
-                for b in &m.blocks {
-                    project.rules.extend(b.rules.iter().cloned());
-                }
-                project.markups.push(m);
-            }
-        }
-    }
+    let loading = load::Options { sx_spacing: cli.sx_spacing, include_generated: cli.include_generated };
+    let (mut project, skipped) = load::load(&files, &loading);
     let t_parse = t.elapsed();
 
     let t = Instant::now();
@@ -159,11 +177,30 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
         threshold: cli.threshold,
         min_decls: cli.min_decls.max(1),
         tw_prefix: cli.tw_prefix.clone().unwrap_or_default(),
+        single_use: cli.single_use,
     };
-    let findings: Vec<Finding> = checks::run(&project, &opts, &Selection::from_cli(cli))
-        .into_iter()
-        .filter(|f| f.locations.iter().any(|l| in_scope(&scope, &l.file)))
-        .collect();
+    project.suppressions = Suppressions::collect(&project);
+    let reported = |f: &Finding| f.locations.iter().any(|l| in_scope(&scope, &l.file));
+    let (ignored, mut findings): (Vec<Finding>, Vec<Finding>) =
+        checks::run(&project, &opts, &Selection::from_cli(cli).disabling(disabled))
+            .into_iter()
+            .partition(|f| project.suppressions.covers(f));
+    let ignored = ignored.iter().filter(|f| reported(f)).count();
+    if cli.baseline {
+        findings.retain(reported);
+        baseline::write(&baseline_file, &findings, &project, &fingerprint_root)?;
+        if !cli.quiet {
+            println!("wrote {} findings to {}", findings.len(), walk::rel(&baseline_file));
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut baselined = 0;
+    if let Some(known) = &known {
+        let (old, new) = known.split(findings, &project, &fingerprint_root);
+        baselined = old.iter().filter(|f| reported(f)).count();
+        findings = new;
+    }
+    findings.retain(reported);
     let t_checks = t.elapsed();
 
     let t = Instant::now();
@@ -232,7 +269,10 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
     let t_fix = t.elapsed();
 
     let info = RunInfo {
-        files: files.len(),
+        files: files.len() - skipped,
+        skipped,
+        ignored,
+        baselined,
         dry: cli.dry,
         unsafe_fixes: cli.unsafe_fixes,
         restaged: restaged_files,

@@ -62,7 +62,7 @@ has an archive per platform, each with a `.sha256` checksum.
 Linux:
 
 ```sh
-V=v0.3.1
+V=v0.4.0
 T=x86_64-unknown-linux-gnu        # or x86_64-unknown-linux-musl
 curl -fsSLO https://github.com/izaakwhite/tidy/releases/download/$V/tidy-$V-$T.tar.gz
 curl -fsSLO https://github.com/izaakwhite/tidy/releases/download/$V/tidy-$V-$T.tar.gz.sha256
@@ -77,7 +77,7 @@ sudo install tidy-$V-$T/tidy /usr/local/bin/
 macOS:
 
 ```sh
-V=v0.3.1
+V=v0.4.0
 T=aarch64-apple-darwin            # or x86_64-apple-darwin on Intel
 curl -fsSLO https://github.com/izaakwhite/tidy/releases/download/$V/tidy-$V-$T.tar.gz
 tar xzf tidy-$V-$T.tar.gz
@@ -88,13 +88,13 @@ sudo install tidy-$V-$T/tidy /usr/local/bin/
 Windows (PowerShell):
 
 ```powershell
-$V = "v0.3.1"; $T = "x86_64-pc-windows-msvc"
+$V = "v0.4.0"; $T = "x86_64-pc-windows-msvc"
 Invoke-WebRequest "https://github.com/izaakwhite/tidy/releases/download/$V/tidy-$V-$T.zip" -OutFile tidy.zip
 Expand-Archive tidy.zip -DestinationPath "$env:LOCALAPPDATA\tidy" -Force
 # add "$env:LOCALAPPDATA\tidy\tidy-$V-$T" to your PATH
 ```
 
-With the GitHub CLI: `gh release download v0.3.1 -R izaakwhite/tidy -p '*linux-gnu.tar.gz'`.
+With the GitHub CLI: `gh release download v0.4.0 -R izaakwhite/tidy -p '*linux-gnu.tar.gz'`.
 
 ### cargo
 
@@ -119,10 +119,13 @@ Without `-n`, `tidy` reports and applies safe fixes.
 | `-d[=SUBS]` | `--duplicate` | Duplicate checks: `classes`, `selectors`, `blocks`, `props`, `partial`, `conflict` |
 | `-r <0-1>` | `--threshold` | Similarity ratio for partial matches (default `0.75`) |
 | `-k <N>` | `--min-decls` | Minimum declarations for duplicate blocks / partial matches (default `2`) |
+| | `--single-use` | Also report `move/inline` for styles used only once |
 | | `--sx-spacing <PX>` | MUI theme spacing unit for `sx` numbers (default `8`: `p: 2` is `16px`) |
 | `-e <GLOB>` | `--exclude` | Skip paths (gitignore syntax, repeatable) |
+| | `--include-generated` | Also scan minified files, see [Generated files](#generated-files) |
 | | `--tw-prefix <P>` | Tailwind class prefix for `duplicate/conflict` (`tw-`, or `tw:` for v4) |
 | `-s` | `--staged` | Pre-commit mode: report findings in staged files, fix and re-stage them |
+| | `--baseline` | Record current findings, then report only new ones, see [Baseline](#baseline) |
 | `-U` | `--unsafe-fixes` | Also apply suggested fixes (`use/exact`), see [Fix safety](#fix-safety) |
 | `-S` | `--strict` | Warnings fail the run too |
 | `-q` | `--quiet` | Print nothing when clean |
@@ -150,6 +153,91 @@ tidy -nq                     # report only, silent when clean
 `.gitignore` is respected, and `node_modules`, `dist`, `build`, `target` and
 `.git` are always skipped.
 
+### Generated files
+
+Minified files are neither indexed nor reported, even when staged or named on
+the command line. A file counts as minified when:
+
+- its name contains `.min.`, or
+- it is a stylesheet or plain script (`.css .scss .less .pcss .styl .js .mjs
+  .cjs`) of at least 1 KB whose lines average more than 250 bytes, not counting
+  quoted strings and `url(...)`, so data URIs and SVG paths do not matter.
+
+Markup, templates, components and TypeScript are only skipped by name. When
+anything is skipped the summary says how many (`skipped=N` with `-a`).
+`--include-generated` scans everything.
+
+## Config file
+
+Put shared settings in `tidy.toml`. It is looked for in the current directory
+and then in each parent, up to the git root. Every key is optional:
+
+```toml
+exclude = ["vendor/**", "*.min.css"]
+threshold = 0.8
+min-decls = 3
+sx-spacing = 4
+tw-prefix = "tw-"
+strict = true
+unsafe-fixes = false
+disable = ["duplicate/partial", "move"]
+```
+
+- A flag given on the command line wins over the file. `exclude` is added to
+  any `-e`.
+- `exclude` globs are relative to the directory holding `tidy.toml`.
+- `disable` takes a category or `category/sub`. Naming a check on the command
+  line runs it anyway: `-d=partial` overrides `duplicate/partial` and
+  `duplicate`, and `-m` overrides `move`. A bare `-d` still honours a disabled
+  `duplicate/partial`.
+- `strict` and `unsafe-fixes` set to `true` cannot be switched off by a flag.
+- Unknown keys, unknown check names and out-of-range values exit with `2`.
+
+## Ignoring findings
+
+A comment in any syntax the file supports silences findings:
+
+```css
+/* tidy-ignore-next-line duplicate/blocks */
+.legacy-alert { color: red; margin: 0 }
+```
+
+```html
+<!-- tidy-ignore-file move -->
+```
+
+- `tidy-ignore-next-line` covers findings on the line after the comment,
+  `tidy-ignore-file` covers the whole file.
+- Follow it with categories or `category/sub` names to limit it; with no names
+  it covers every check. Text after `--` is a free-form reason.
+- A finding with several locations is hidden when any one of them is covered.
+  For `move/inline`, only the covered uses are left out.
+  The class that a `use` finding points to is not one of its locations: put the
+  comment at the inline style.
+- `/* */`, `//`, `<!-- -->`, `{/* */}`, `<%# %>`, `{# #}` and `{{! }}` work.
+- Ignored findings are not reported, counted or fixed. The summary shows how
+  many were ignored.
+
+## Baseline
+
+To adopt tidy on a project that already has findings:
+
+```sh
+tidy --baseline                 # writes tidy-baseline.json, fixes nothing
+git add tidy-baseline.json
+```
+
+- The file sits next to `tidy.toml`, or else at the git root.
+- Later runs, `--staged` included, hide the recorded findings. They do not fail
+  the run and are not auto-fixed. The summary shows how many were hidden.
+- Findings are matched by check, file and content, not by line number, so
+  moving code does not bring them back. A second copy of a recorded issue in the
+  same file, or one more copy of a duplicated rule, is new.
+- `--baseline` replaces the file and always records the whole project, so it
+  cannot be combined with paths, `--staged`, `-d`, `-u` or `-m`. Checks turned off
+  with `disable` are not recorded.
+- A baseline that cannot be read exits with `2`.
+
 ## What it flags
 
 | Category / sub | Severity | Fix | Example |
@@ -162,19 +250,44 @@ tidy -nq                     # report only, silent when clean
 | `duplicate/conflict` | error (Tailwind, same family), warning (partial overlap, stylesheet classes) | none | `class="p-2 p-4"`; `class="card compact"` where `.card` and `.compact` set `padding` differently |
 | `use/exact` | error | suggested | `style="text-align:center; color:#333"` equals `.center-text` |
 | `use/partial` | warning | none | Inline style contains all of `.center-text` plus `font-weight: bold` |
-| `move/inline` | warning | none | `style="margin-top: 37px"` matches no class |
+| `move/inline` | warning | none | `style="margin-top: 37px"` matches no class and is repeated elsewhere |
 | `move/style-block` | warning | none | `<style>` in `.html/.htm/.php/.erb/.hbs/.twig` (SFC styles in Vue, Svelte, Astro are fine) |
 | `move/important` | warning | none | `.title { color: red !important }` beats `style={{ color: 'blue' }}` on the same element: the style is split across two places |
 
 MUI `sx={{ ... }}` props in `.jsx/.tsx/.js/.ts` are checked like inline
 styles and reported as `sx`: `sx={{ p: 2 }}` equal to `.pad-2 { padding: 16px }`
 is `use/exact` ("use .pad-2 instead of sx"), and an `sx` that matches no class is
-`move/inline` ("move to a shared class"). `sx` findings are always report-only,
+`move/inline` when repeated ("move to one shared class"). `sx` findings are always report-only,
 even with `-U`.
+
+`move/inline` reports only repeated styles: a class for a single use reuses
+nothing. Inline styles and `sx` props that match no class and have the same
+declarations (in any order) form one finding that lists every location; with
+`--staged` or path arguments it is reported when any location is in scope.
+Files that import a renderer without stylesheets (`react-native`, `next/og`,
+`@vercel/og`, `satori`, `@react-pdf/renderer`, `@react-email/*`) are not
+counted. `--single-use` also reports styles used once.
+
+`duplicate/blocks` and `duplicate/partial` never suggest merging a rule whose
+selector has a vendor-prefixed pseudo (`::-webkit-*`, `:-moz-*`, `::-ms-*`)
+with a different selector, because browsers drop the whole rule when one
+selector is unknown. Copies of the same selector are still reported.
 
 `duplicate/props` skips deliberate fallbacks: vendor values
 (`display: -webkit-box; display: flex`) and a later `var()`, `calc()`,
-gradient, `clamp()`, `dvh` and similar.
+gradient, `clamp()`, `dvh` and similar. It also skips an opaque color followed
+by a color with alpha (`rgba()`, `hsla()`, slash alpha, 4 or 8 digit hex), and
+a value followed by the same value with alt text (`content: "#"; content: "#" / ""`).
+The reverse order is still reported.
+
+For an inline style with exactly one property, `use/*` skips classes that are
+components: ones with nested or descendant rules, or other rules of their own
+(states, `@media`, compound selectors, different declarations). `display: none`
+is not turned into `.inset-list` when `.inset-list .nested` exists.
+
+Commented-out markup is ignored: `<!-- -->`, `{{-- --}}` and `{{!-- --}}` (Blade,
+Handlebars), `<%# %>` (ERB), `{# #}` (Twig) and `{/* */}` (JSX, Astro, Svelte).
+`//` comments are not handled.
 
 Scoped styles are compared only within their own file: CSS modules
 (`*.module.css`), Vue `<style scoped>` / `<style module>`, and Svelte and Astro
@@ -229,12 +342,13 @@ Boxes are tagged `(fixable)`, `(suggested fix)` or `(fixed)`.
 Every finding gets its own box with the code in context: file and position,
 two lines around it, and carets under the exact span. Findings with several
 locations show a snippet per location (up to three, then `path:line` for the
-rest), and `use/*` boxes also show the class they match. Boxes follow the
+rest; long lists end in `and N more`, while `-a` always lists every
+location), and `use/*` boxes also show the class they match. Boxes follow the
 terminal width, up to 120 columns, and long lines are cut with `…`. One box per
 section from `COLUMNS=90 tidy fixtures/bad-site -n -C`:
 
 ```
-DUPLICATE STYLING (23) ───────────────────────────────────────────────────────────────────
+DUPLICATE STYLING (30) ───────────────────────────────────────────────────────────────────
 
 ╭─ DUPLICATE › props ────────────────────────────────────────────────────────── warning ─╮
 │ .container sets margin twice (0 then 10px)                                             │
@@ -251,7 +365,7 @@ DUPLICATE STYLING (23) ───────────────────
 │ → overridden: delete margin: 0 at line 37                                              │
 ╰────────────────────────────────────────────────────────────────────────────────────────╯
 
-SHOULD USE AN EXISTING CLASS (9) ─────────────────────────────────────────────────────────
+SHOULD USE AN EXISTING CLASS (14) ────────────────────────────────────────────────────────
 
 ╭─ SHOULD USE › exact ─────────────────────────────────────────────────────────── error ─╮
 │ inline style is identical to .center-text                                              │
@@ -276,33 +390,41 @@ SHOULD USE AN EXISTING CLASS (9) ───────────────�
 │ → use .center-text                                                     (suggested fix) │
 ╰────────────────────────────────────────────────────────────────────────────────────────╯
 
-SHOULD MOVE TO A STYLESHEET (4) ──────────────────────────────────────────────────────────
+SHOULD MOVE TO A STYLESHEET (8) ──────────────────────────────────────────────────────────
 
 ╭─ SHOULD MOVE › inline ─────────────────────────────────────────────────────── warning ─╮
-│ inline style {margin-top:37px;opacity:0.85} matches no existing class                  │
+│ inline style and sx {letter-spacing:0.2em;text-transform:uppercase} matches no         │
+│ existing class: 3 uses in 1 file                                                       │
 │                                                                                        │
-│   fixtures/bad-site/index.html:23:12                                                   │
-│   21 │         <p style="text-align: center; color: #333; font-weight: bold">This sit… │
-│   22 │         <p style="background:#fee2e2; border:1px solid #f87171; padding:12px">… │
-│   23 │         <p style="margin-top: 37px; opacity: 0.85">Sorry about that.</p>        │
-│      │            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no matching class            │
-│   24 │         <p class="muted">Contact support if this persists.</p>                  │
-│   25 │       </div>                                                                    │
+│   fixtures/bad-site/src/components/Repeated.tsx:6:13                                   │
+│    4 │   return (                                                                      │
+│    5 │     <section>                                                                   │
+│    6 │       <span style={{ letterSpacing: '0.2em', textTransform: 'uppercase' }}>New… │
+│      │             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^      │
+│      │             no matching class                                                   │
+│    7 │       <span style={{ textTransform: 'uppercase', letterSpacing: '0.2em' }}>Sal… │
+│      │             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^      │
+│      │             no matching class                                                   │
+│    8 │       <Box sx={{ letterSpacing: '0.2em', textTransform: 'uppercase' }}>Soon</B… │
+│      │            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^          │
+│      │            no matching class                                                    │
+│    9 │     </section>                                                                  │
+│   10 │   );                                                                            │
 │                                                                                        │
-│ → move { margin-top: 37px; opacity: 0.85 } into a stylesheet class                     │
+│ → move { letter-spacing: 0.2em; text-transform: uppercase } to one shared class        │
 ╰────────────────────────────────────────────────────────────────────────────────────────╯
 
-╭───────────────────────────────────────────────────────────────────────╮
-│ tidy summary                                                          │
-│                                                                       │
-│ DUPLICATE    classes 8 · selectors 5 · blocks 3 · props 5 · partial 2 │
-│ SHOULD USE   exact 5 · partial 4                                      │
-│ SHOULD MOVE  inline 3 · style-block 1                                 │
-│                                                                       │
-│ Result       21 errors · 15 warnings · 15 files scanned               │
-│ Fixes        dry run: 11 safe, 2 suggested (rerun without -n)         │
-│ Time         20.1 ms                                                  │
-╰───────────────────────────────────────────────────────────────────────╯
+╭────────────────────────────────────────────────────────────────────────────────────╮
+│ tidy summary                                                                       │
+│                                                                                    │
+│ DUPLICATE    classes 8 · selectors 5 · blocks 3 · props 5 · partial 2 · conflict 7 │
+│ SHOULD USE   exact 9 · partial 5                                                   │
+│ SHOULD MOVE  inline 1 · style-block 1 · important 6                                │
+│                                                                                    │
+│ Result       29 errors · 23 warnings · 22 files scanned                            │
+│ Fixes        dry run: 11 safe, 2 suggested (rerun without -n)                      │
+│ Time         13.3 ms                                                               │
+╰────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 In a terminal the category sets the colour of the banner, box title and carets
@@ -368,7 +490,7 @@ pre-commit.com:
 ```yaml
 repos:
   - repo: https://github.com/izaakwhite/tidy
-    rev: v0.3.1
+    rev: v0.4.0
     hooks:
       - id: tidy          # runs `tidy --staged <files>`
 ```
@@ -381,7 +503,7 @@ location and a mechanical fix, then a `SUMMARY` line. The output is plain ASCII:
 ```
 ERROR use/exact index.html:17 | inline style {text-align:center;color:#333} equals .center-text (src/styles/global.css:14) | fix: remove the style attribute, add class "center-text" to class (suggested fix: rerun with --unsafe-fixes)
 ERROR duplicate/classes src/App.tsx:11 | className="container mx-auto p-4 flex p-4 flex-col" repeats "p-4" | fix: set className="container mx-auto p-4 flex flex-col" (auto-fixable: run tidy without --dry)
-SUMMARY errors=21 warnings=15 files=15 fixable=11 suggested=2 applied=0 time_ms=21.9
+SUMMARY errors=29 warnings=23 files=22 fixable=11 suggested=2 applied=0 time_ms=21.9
 ```
 
 Fixes that were written come first as `FIXED <path:line> | <what>` (plus
