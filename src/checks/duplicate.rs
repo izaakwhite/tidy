@@ -301,7 +301,45 @@ const MODERN_FNS: &[&str] = &[
 ];
 const MODERN_UNITS: &[&str] = &["dvh", "svh", "lvh", "dvw", "svw", "lvw", "cqw", "cqh", "cqi"];
 
+static COLOR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b|\b(?:rgba?|hsla?)\([^()]*\)").unwrap()
+});
+static COLOR_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z]+$").unwrap());
+
+const NOT_COLOR_NAMES: &[&str] = &["none", "transparent", "inherit", "initial", "unset", "revert", "currentcolor"];
+
+fn has_alpha(color: &str) -> bool {
+    if let Some(hex) = color.strip_prefix('#') {
+        return matches!(hex.len(), 4 | 8);
+    }
+    let lower = color.to_ascii_lowercase();
+    lower.starts_with("rgba") || lower.starts_with("hsla") || lower.contains('/') || lower.matches(',').count() == 3
+}
+
+fn is_alpha_color_fallback(prev: &str, cur: &str) -> bool {
+    let shape = |v: &str| COLOR.replace_all(v, "\u{1}").into_owned();
+    let alpha_count = |v: &str| COLOR.find_iter(v).filter(|c| has_alpha(c.as_str())).count();
+    let named_to_color = COLOR_NAME.is_match(prev)
+        && !NOT_COLOR_NAMES.contains(&prev.to_ascii_lowercase().as_str())
+        && shape(cur) == "\u{1}";
+    alpha_count(prev) == 0 && alpha_count(cur) > 0 && (named_to_color || shape(prev) == shape(cur))
+}
+
+fn adds_alt_text(prev: &str, cur: &str) -> bool {
+    cur.strip_prefix(prev)
+        .and_then(|rest| rest.trim_start().strip_prefix('/'))
+        .is_some_and(|alt| alt.trim_start().starts_with(['"', '\'']))
+}
+
+fn bare(value: &str) -> &str {
+    value.strip_suffix("!important").unwrap_or(value).trim_end()
+}
+
 pub fn is_fallback(prev: &str, cur: &str) -> bool {
+    let (prev, cur) = (bare(prev), bare(cur));
+    if is_alpha_color_fallback(prev, cur) || adds_alt_text(prev, cur) {
+        return true;
+    }
     let vendor = |v: &str| VENDOR.iter().any(|p| v.contains(p));
     if vendor(prev) || vendor(cur) {
         return true;
@@ -612,6 +650,39 @@ mod tests {
         let tailwind = ".sm\\:-ms-2 { top: 0; left: 0 }\n.b { top: 0; left: 0 }";
         let p = project(&[("a.css", tailwind)], &[]);
         assert_eq!(blocks(&p.rules, &Options::default()).len(), 1);
+    }
+
+    fn prop_findings(body: &str) -> usize {
+        props(&project(&[("a.css", &format!(".a {{ {body} }}"))], &[])).len()
+    }
+
+    #[test]
+    fn opaque_color_before_an_alpha_color_is_a_fallback() {
+        for body in [
+            "background: #f2f2f2 !important; background: rgba(0,0,0,.06) !important",
+            "color: #000; color: hsla(0, 0%, 0%, .5)",
+            "color: red; color: rgb(255 0 0 / 50%)",
+            "color: rgb(0, 0, 0); color: #00000080",
+            "color: #000; color: #0008",
+            "border: 1px solid #ccc; border: 1px solid rgba(0,0,0,.1)",
+        ] {
+            assert_eq!(prop_findings(body), 0, "{body}");
+        }
+        for body in [
+            "background: rgba(0,0,0,.06) !important; background: #f2f2f2 !important",
+            "color: #000; color: #fff",
+            "color: none; color: rgba(0,0,0,.5)",
+            "border: 1px solid #ccc; border: 2px solid rgba(0,0,0,.1)",
+        ] {
+            assert_eq!(prop_findings(body), 1, "{body}");
+        }
+    }
+
+    #[test]
+    fn content_alt_text_after_a_plain_value_is_a_fallback() {
+        assert_eq!(prop_findings("content: \"#\"; content: \"#\" / \"\";"), 0);
+        assert_eq!(prop_findings("content: \"#\" / \"\"; content: \"#\";"), 1);
+        assert_eq!(prop_findings("grid-area: 1; grid-area: 1 / 2"), 1);
     }
 
     #[test]

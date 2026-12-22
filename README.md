@@ -179,7 +179,10 @@ selector is unknown. Copies of the same selector are still reported.
 
 `duplicate/props` skips deliberate fallbacks: vendor values
 (`display: -webkit-box; display: flex`) and a later `var()`, `calc()`,
-gradient, `clamp()`, `dvh` and similar.
+gradient, `clamp()`, `dvh` and similar. It also skips an opaque color followed
+by a color with alpha (`rgba()`, `hsla()`, slash alpha, 4 or 8 digit hex), and
+a value followed by the same value with alt text (`content: "#"; content: "#" / ""`).
+The reverse order is still reported.
 
 Scoped styles are compared only within their own file: CSS modules
 (`*.module.css`), Vue `<style scoped>` / `<style module>`, and Svelte and Astro
