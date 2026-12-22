@@ -26,6 +26,16 @@
   --color-panel-line: #3b3040;
   --color-panel-error: #ff7b7b;
   --color-panel-fix: #8fdc8f;
+  --color-panel-bar: #2a2130;
+  --color-code-keyword: #569cd6;
+  --color-code-control: #c586c0;
+  --color-code-function: #dcdcaa;
+  --color-code-component: #4ec9b0;
+  --color-code-name: #9cdcfe;
+  --color-code-string: #ce9178;
+  --color-code-number: #b5cea8;
+  --color-code-selector: #d7ba7d;
+  --color-code-bracket: #8c8c8c;
   --color-page: light-dark(#ffffff, #17121a);
   --color-text: light-dark(#17121a, #f3edf4);
   --color-dim: light-dark(#655a69, #a698ab);

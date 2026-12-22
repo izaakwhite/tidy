@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { highlight, type Language } from "./highlight";
 
 type Kind = "duplicate" | "use";
 
@@ -97,11 +98,28 @@ function Note({ finding, fixed }: { finding: Finding; fixed: boolean }) {
   );
 }
 
-function File({ name, lines, fixed }: { name: string; lines: Line[]; fixed: boolean }) {
+const languageNames: Record<Language, string> = { tsx: "TypeScript JSX", css: "CSS" };
+
+function Code({ code, language }: { code: string; language: Language }) {
   return (
-    <div className="pop-panel min-w-0 bg-panel text-panel-text">
-      <p className="px-4 pt-4 text-panel-dim">{name}</p>
-      <div className="overflow-x-auto py-3" tabIndex={0} role="group" aria-label={`${name} with tidy's findings`}>
+    <code className="font-mono">
+      {highlight(code || " ", language).map(({ text, color }, i) => <span key={i} className={color}>{text}</span>)}
+    </code>
+  );
+}
+
+function countProblems(lines: Line[], fixed: boolean) {
+  return lines.filter(({ finding }) => finding && !(fixed && finding.fixed)).length;
+}
+
+function File({ name, language, lines, fixed }: { name: string; language: Language; lines: Line[]; fixed: boolean }) {
+  const problems = countProblems(lines, fixed);
+  return (
+    <div className="pop-panel flex min-w-0 flex-col bg-panel text-panel-text">
+      <div className="flex bg-panel-bar">
+        <p className="border-t-2 border-pink bg-panel px-4 py-2">{name}</p>
+      </div>
+      <div className="grow overflow-x-auto py-3" tabIndex={0} role="group" aria-label={`${name} with tidy's findings`}>
         <div className="w-max min-w-full">
           {lines.map((line, i) => {
             const code = fixed && line.after !== undefined ? line.after : line.code;
@@ -110,7 +128,7 @@ function File({ name, lines, fixed }: { name: string; lines: Line[]; fixed: bool
                 {code !== null && (
                   <div className="flex whitespace-pre">
                     <span aria-hidden className="w-12 shrink-0 pr-4 text-right text-panel-dim select-none">{i + 1}</span>
-                    <code className="font-mono">{code || " "}</code>
+                    <Code code={code} language={language} />
                   </div>
                 )}
                 {line.finding && <Note finding={line.finding} fixed={fixed} />}
@@ -118,6 +136,12 @@ function File({ name, lines, fixed }: { name: string; lines: Line[]; fixed: bool
             );
           })}
         </div>
+      </div>
+      <div className="flex justify-between gap-4 bg-panel-bar px-4 py-1">
+        <p className={problems ? "text-panel-error" : "text-panel-fix"}>
+          {problems === 1 ? "1 problem" : `${problems || "No"} problems`}
+        </p>
+        <p className="text-panel-dim">{languageNames[language]}</p>
       </div>
     </div>
   );
@@ -128,8 +152,8 @@ export function Demo() {
   return (
     <div className="font-mono text-code">
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
-        <File name="Card.tsx" lines={card} fixed={fixed} />
-        <File name="app.css" lines={stylesheet} fixed={fixed} />
+        <File name="Card.tsx" language="tsx" lines={card} fixed={fixed} />
+        <File name="app.css" language="css" lines={stylesheet} fixed={fixed} />
       </div>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-8">
         <button
