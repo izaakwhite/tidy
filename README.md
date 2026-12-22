@@ -184,6 +184,11 @@ by a color with alpha (`rgba()`, `hsla()`, slash alpha, 4 or 8 digit hex), and
 a value followed by the same value with alt text (`content: "#"; content: "#" / ""`).
 The reverse order is still reported.
 
+For an inline style with exactly one property, `use/*` skips classes that are
+components: ones with nested or descendant rules, or other rules of their own
+(states, `@media`, compound selectors, different declarations). `display: none`
+is not turned into `.inset-list` when `.inset-list .nested` exists.
+
 Commented-out markup is ignored: `<!-- -->`, `{{-- --}}` and `{{!-- --}}` (Blade,
 Handlebars), `<%# %>` (ERB), `{# #}` (Twig) and `{/* */}` (JSX, Astro, Svelte).
 `//` comments are not handled.
