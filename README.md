@@ -172,6 +172,11 @@ is `use/exact` ("use .pad-2 instead of sx"), and an `sx` that matches no class i
 `move/inline` ("move to a shared class"). `sx` findings are always report-only,
 even with `-U`.
 
+`duplicate/blocks` and `duplicate/partial` never suggest merging a rule whose
+selector has a vendor-prefixed pseudo (`::-webkit-*`, `:-moz-*`, `::-ms-*`)
+with a different selector, because browsers drop the whole rule when one
+selector is unknown. Copies of the same selector are still reported.
+
 `duplicate/props` skips deliberate fallbacks: vendor values
 (`display: -webkit-box; display: flex`) and a later `var()`, `calc()`,
 gradient, `clamp()`, `dvh` and similar.

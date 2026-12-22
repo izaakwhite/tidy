@@ -4,8 +4,17 @@ use crate::fix::{Edit, Fix, Safety, decl_removal};
 use crate::markup::Markup;
 use crate::walk::rel;
 use colored::Colorize;
+use regex::Regex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::sync::LazyLock;
+
+static VENDOR_PSEUDO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:^|[^\\]):-(?:webkit|moz|ms|o)-").unwrap());
+
+fn cannot_be_grouped(selector: &str) -> bool {
+    VENDOR_PSEUDO.is_match(selector)
+}
 
 fn ctx_suffix(ctx: &str) -> String {
     if ctx.is_empty() { String::new() } else { format!(" inside {ctx}") }
@@ -212,7 +221,7 @@ pub fn selectors(rules: &[Rule]) -> Vec<Finding> {
     out
 }
 
-type BlockKey<'a> = (&'a str, Vec<(&'a str, &'a str)>, Option<&'a Path>);
+type BlockKey<'a> = (&'a str, Vec<(&'a str, &'a str)>, Option<&'a Path>, Option<&'a str>);
 
 pub fn blocks(rules: &[Rule], opts: &Options) -> Vec<Finding> {
     let mut groups: BTreeMap<BlockKey, Vec<&Rule>> = BTreeMap::new();
@@ -221,13 +230,14 @@ pub fn blocks(rules: &[Rule], opts: &Options) -> Vec<Finding> {
         if map.len() < opts.min_decls.max(1) {
             continue;
         }
+        let only_with = cannot_be_grouped(&r.selector).then_some(r.selector.as_str());
         groups
-            .entry((r.context.as_str(), map.into_iter().collect(), r.scope()))
+            .entry((r.context.as_str(), map.into_iter().collect(), r.scope(), only_with))
             .or_default()
             .push(r);
     }
     let mut out = Vec::new();
-    for ((ctx, decls, _), mut rs) in groups {
+    for ((ctx, decls, _, _), mut rs) in groups {
         if rs.len() < 2 {
             continue;
         }
@@ -483,6 +493,9 @@ pub fn partial(rules: &[Rule], opts: &Options) -> Vec<Finding> {
             if shared < min_shared || a == b || ra.context != rb.context || ra.scope() != rb.scope() || ra.selector == rb.selector {
                 continue;
             }
+            if cannot_be_grouped(&ra.selector) || cannot_be_grouped(&rb.selector) {
+                continue;
+            }
             let (_, sim) = similarity(a, b);
             if sim < opts.threshold {
                 continue;
@@ -578,6 +591,26 @@ mod tests {
         let twice = format!("{css}\n{css}");
         let p = project(&[("A.module.css", &twice)], &[]);
         assert_eq!(selectors(&p.rules).len(), 1);
+        assert_eq!(blocks(&p.rules, &Options::default()).len(), 1);
+    }
+
+    #[test]
+    fn vendor_pseudo_rules_are_never_merged_with_other_selectors() {
+        let css = "::-webkit-input-placeholder { color: red; font-style: italic; margin: 0 }\n\
+:-moz-placeholder { color: red; font-style: italic; margin: 0 }\n\
+::-ms-input-placeholder { color: red; font-style: italic; margin: 0; top: 0 }\n\
+.i:not(:placeholder-shown) { padding-top: 1px; padding-bottom: 2px }\n\
+.i:-webkit-autofill { padding-top: 1px; padding-bottom: 2px }";
+        let p = project(&[("a.css", css)], &[]);
+        assert!(blocks(&p.rules, &Options::default()).is_empty());
+        assert!(partial(&p.rules, &Options::default()).is_empty());
+        let same = "::-webkit-slider-thumb { top: 0; left: 0 }\n::-webkit-slider-thumb { top: 0; left: 0 }";
+        let p = project(&[("a.css", same)], &[]);
+        let f = blocks(&p.rules, &Options::default());
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Severity::Error);
+        let tailwind = ".sm\\:-ms-2 { top: 0; left: 0 }\n.b { top: 0; left: 0 }";
+        let p = project(&[("a.css", tailwind)], &[]);
         assert_eq!(blocks(&p.rules, &Options::default()).len(), 1);
     }
 
