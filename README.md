@@ -2,6 +2,8 @@
 
 **CSS reusability checker for pre-commit hooks.**
 
+Website: https://izaakwhite.github.io/tidy/
+
 `tidy` finds styling you have already written somewhere else: duplicated rules,
 copy-pasted declaration blocks, repeated class tokens, and inline styles that
 should use an existing class or move into a stylesheet. It scans stylesheets

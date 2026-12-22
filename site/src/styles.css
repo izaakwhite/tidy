@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("/fonts/schibsted-grotesk-latin-wght-normal.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+@theme {
+  --color-*: initial;
+  --color-pink: #ff79c6;
+  --color-ink: #17121a;
+  --color-panel: #17121a;
+  --color-panel-text: #f3edf4;
+  --color-panel-dim: #a698ab;
+  --color-panel-line: #3b3040;
+  --color-panel-error: #ff7b7b;
+  --color-panel-fix: #8fdc8f;
+  --color-page: light-dark(#ffffff, #17121a);
+  --color-text: light-dark(#17121a, #f3edf4);
+  --color-dim: light-dark(#655a69, #a698ab);
+  --color-line: light-dark(#d9d2dc, #3b3040);
+  --color-duplicate: light-dark(#c2102c, #ff7b7b);
+  --color-use: light-dark(#b0116c, #ff79c6);
+  --color-move: light-dark(#006d7a, #5fd7e0);
+
+  --font-sans: "Schibsted Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --text-*: initial;
+  --text-code: 0.875rem;
+  --text-code--line-height: 1.7;
+  --text-body: 1.0625rem;
+  --text-body--line-height: 1.6;
+  --text-lead: 1.3125rem;
+  --text-lead--line-height: 1.45;
+  --text-heading: clamp(1.75rem, 1.4rem + 1.4vw, 2.5rem);
+  --text-heading--line-height: 1.1;
+  --text-display: clamp(2.75rem, 1.2rem + 6.4vw, 6.5rem);
+  --text-display--line-height: 0.95;
+
+  --radius-*: initial;
+  --shadow-*: initial;
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  body {
+    @apply bg-page font-sans text-body text-text;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-variant-ligatures: none;
+  }
+
+  :focus-visible {
+    outline: 3px solid currentColor;
+    outline-offset: 3px;
+  }
+
+  ::selection {
+    background: var(--color-pink);
+    color: var(--color-ink);
+  }
+}
+
+@utility shell {
+  width: 100%;
+  max-width: 76rem;
+  margin-inline: auto;
+  padding-inline: clamp(1.25rem, 4vw, 3rem);
+}

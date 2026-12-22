@@ -1,0 +1,37 @@
+#!/bin/sh
+git rev-parse -q --verify MERGE_HEAD >/dev/null && exit 0
+
+staged=$(git diff --cached --name-only --diff-filter=ACMRD)
+changesets=$(git diff --cached --name-only --diff-filter=ACMR -- 'changes/*/*.md')
+status=0
+
+old_ifs=$IFS
+IFS='
+'
+for file in $changesets; do
+  if ! git show ":$file" | head -n 1 | tr -d '\r' | grep -qE '^type: (added|changed|fixed|internal)$' ||
+    ! git show ":$file" | tail -n +2 | grep -q '[^[:space:]]'; then
+    echo "$file: first line must be 'type: added', 'changed', 'fixed' or 'internal', then a description" >&2
+    status=1
+  fi
+done
+IFS=$old_ifs
+
+if [ -z "$changesets" ] && echo "$staged" | grep -qE '^(src/|npm/|build\.rs$|\.pre-commit-hooks\.yaml$)'; then
+  cat >&2 <<'MESSAGE'
+This commit changes tidy but has no change set. Add changes/next/<short-name>.md:
+
+  type: fixed
+  One or two plain sentences saying what is different for someone using tidy.
+
+Types: added, changed, fixed, internal (internal is not shown on the website).
+Then: git add changes
+MESSAGE
+  if [ -n "$AI_AGENT$CLAUDECODE$CURSOR_AGENT$CODEX_SANDBOX$GEMINI_CLI" ]; then
+    status=1
+  else
+    echo "Continuing, because this is only required for coding agents." >&2
+  fi
+fi
+
+exit $status
