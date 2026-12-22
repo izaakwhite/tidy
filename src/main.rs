@@ -1,3 +1,4 @@
+mod baseline;
 mod check_name;
 mod checks;
 mod class_value;
@@ -87,6 +88,11 @@ fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
     if let Some(config) = &config {
         config.apply(cli, matches);
     }
+    let repo_root = config::repo_root(&cwd);
+    let home = config.as_ref().map(|c| c.dir.clone()).or_else(|| repo_root.clone()).unwrap_or_else(|| cwd.clone());
+    let fingerprint_root = repo_root.unwrap_or_else(|| home.clone());
+    let baseline_file = home.join(baseline::FILE_NAME);
+    let known = if cli.baseline { None } else { baseline::load(&baseline_file)? };
     let excluder = config.as_ref().map(config::Config::excluder).transpose()?;
     let disabled = config.map(|c| c.disable).unwrap_or_default();
     let cli = &*cli;
@@ -177,12 +183,26 @@ fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
     };
     let suppressions = Suppressions::collect(&project);
     let reported = |f: &Finding| f.locations.iter().any(|l| in_scope(&scope, &l.file));
-    let (ignored, findings): (Vec<Finding>, Vec<Finding>) =
+    let (ignored, mut findings): (Vec<Finding>, Vec<Finding>) =
         checks::run(&project, &opts, &Selection::from_cli(cli).disabling(disabled))
             .into_iter()
             .partition(|f| suppressions.covers(f));
     let ignored = ignored.iter().filter(|f| reported(f)).count();
-    let findings: Vec<Finding> = findings.into_iter().filter(reported).collect();
+    if cli.baseline {
+        findings.retain(reported);
+        baseline::write(&baseline_file, &findings, &project, &fingerprint_root)?;
+        if !cli.quiet {
+            println!("wrote {} findings to {}", findings.len(), walk::rel(&baseline_file));
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut baselined = 0;
+    if let Some(known) = &known {
+        let (old, new) = known.split(findings, &project, &fingerprint_root);
+        baselined = old.iter().filter(|f| reported(f)).count();
+        findings = new;
+    }
+    findings.retain(reported);
     let t_checks = t.elapsed();
 
     let t = Instant::now();
@@ -253,6 +273,7 @@ fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
     let info = RunInfo {
         files: files.len(),
         ignored,
+        baselined,
         dry: cli.dry,
         unsafe_fixes: cli.unsafe_fixes,
         restaged: restaged_files,

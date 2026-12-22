@@ -123,6 +123,7 @@ Without `-n`, `tidy` reports and applies safe fixes.
 | `-e <GLOB>` | `--exclude` | Skip paths (gitignore syntax, repeatable) |
 | | `--tw-prefix <P>` | Tailwind class prefix for `duplicate/conflict` (`tw-`, or `tw:` for v4) |
 | `-s` | `--staged` | Pre-commit mode: report findings in staged files, fix and re-stage them |
+| | `--baseline` | Record current findings, then report only new ones, see [Baseline](#baseline) |
 | `-U` | `--unsafe-fixes` | Also apply suggested fixes (`use/exact`), see [Fix safety](#fix-safety) |
 | `-S` | `--strict` | Warnings fail the run too |
 | `-q` | `--quiet` | Print nothing when clean |
@@ -199,6 +200,25 @@ A comment in any syntax the file supports silences findings:
 - `/* */`, `//`, `<!-- -->`, `{/* */}`, `<%# %>`, `{# #}` and `{{! }}` work.
 - Ignored findings are not reported, counted or fixed. The summary shows how
   many were ignored.
+
+## Baseline
+
+To adopt tidy on a project that already has findings:
+
+```sh
+tidy --baseline                 # writes tidy-baseline.json, fixes nothing
+git add tidy-baseline.json
+```
+
+- The file sits next to `tidy.toml`, or else at the git root.
+- Later runs, `--staged` included, hide the recorded findings. They do not fail
+  the run and are not auto-fixed. The summary shows how many were hidden.
+- Findings are matched by check, file and content, not by line number, so
+  moving code does not bring them back. A second copy of a recorded issue in the
+  same file, or one more copy of a duplicated rule, is new.
+- `--baseline` replaces the file with the findings of that run: category flags,
+  `disable` and path arguments narrow what is recorded.
+- A baseline that cannot be read exits with `2`.
 
 ## What it flags
 

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 pub struct RunInfo {
     pub files: usize,
     pub ignored: usize,
+    pub baselined: usize,
     pub dry: bool,
     pub unsafe_fixes: bool,
     pub restaged: usize,
@@ -83,7 +84,7 @@ fn fix_hint(info: &RunInfo) -> &'static str {
 }
 
 fn hidden(info: &RunInfo) -> Vec<(&'static str, usize)> {
-    [("ignored", info.ignored)].into_iter().filter(|(_, n)| *n > 0).collect()
+    [("ignored", info.ignored), ("baselined", info.baselined)].into_iter().filter(|(_, n)| *n > 0).collect()
 }
 
 fn hidden_fields(info: &RunInfo) -> String {
@@ -480,6 +481,9 @@ mod tests {
         let src = Sources::default();
         assert!(!agent(&f, &s, &info(), false).contains("ignored"));
         assert!(!human(&f, &s, &info(), View::Brief, &src).contains("Ignored"));
+        let only = RunInfo { baselined: 1, ..info() };
+        assert!(agent(&f, &s, &only, false).contains(" applied=0 baselined=1 time_ms="));
+        assert!(human(&f, &s, &only, View::Brief, &src).contains("Baselined    1 finding "));
         let i = RunInfo { ignored: 2, ..info() };
         assert!(agent(&f, &s, &i, false).contains(" applied=0 ignored=2 time_ms="));
         assert!(human(&f, &s, &i, View::Brief, &src).contains("Ignored      2 findings"));

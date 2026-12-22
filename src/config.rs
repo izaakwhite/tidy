@@ -27,6 +27,10 @@ pub struct Excluder {
     globs: Override,
 }
 
+pub fn repo_root(cwd: &Path) -> Option<PathBuf> {
+    cwd.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf)
+}
+
 pub fn discover(cwd: &Path) -> Result<Option<Config>, String> {
     for dir in cwd.ancestors() {
         let file = dir.join(FILE_NAME);
