@@ -1,6 +1,8 @@
+mod check_name;
 mod checks;
 mod class_value;
 mod cli;
+mod config;
 mod css;
 mod diag;
 mod fix;
@@ -13,7 +15,7 @@ mod update;
 mod walk;
 
 use checks::{Finding, Options, Project, Selection};
-use clap::Parser;
+use clap::{ArgMatches, CommandFactory, FromArgMatches};
 use cli::Cli;
 use colored::Colorize;
 use fix::Safety;
@@ -26,8 +28,9 @@ use std::time::Instant;
 use walk::{Kind, key, key_within};
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match run(&cli) {
+    let matches = Cli::command().get_matches();
+    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    match run(&mut cli, &matches) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("tidy: error: {e}");
@@ -70,7 +73,7 @@ fn in_scope(scope: &Option<Scope>, p: &Path) -> bool {
     scope.as_ref().is_none_or(|s| s.contains(p))
 }
 
-fn run(cli: &Cli) -> Result<ExitCode, String> {
+fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
     setup_color(cli);
     if cli.update {
         update::run(cli.dry)?;
@@ -78,6 +81,13 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
     }
     let started = Instant::now();
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let config = config::discover(&cwd)?;
+    if let Some(config) = &config {
+        config.apply(cli, matches);
+    }
+    let excluder = config.as_ref().map(config::Config::excluder).transpose()?;
+    let disabled = config.map(|c| c.disable).unwrap_or_default();
+    let cli = &*cli;
 
     let mut file_args = Vec::new();
     let mut dir_args = Vec::new();
@@ -125,7 +135,10 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
     }
 
     let t = Instant::now();
-    let files = walk::walk(&index_roots, &cli.exclude)?;
+    let mut files = walk::walk(&index_roots, &cli.exclude)?;
+    if let Some(excluder) = &excluder {
+        files.retain(|(path, _)| !excluder.excludes(path));
+    }
     let t_walk = t.elapsed();
 
     let t = Instant::now();
@@ -160,7 +173,7 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
         min_decls: cli.min_decls.max(1),
         tw_prefix: cli.tw_prefix.clone().unwrap_or_default(),
     };
-    let findings: Vec<Finding> = checks::run(&project, &opts, &Selection::from_cli(cli))
+    let findings: Vec<Finding> = checks::run(&project, &opts, &Selection::from_cli(cli).disabling(disabled))
         .into_iter()
         .filter(|f| f.locations.iter().any(|l| in_scope(&scope, &l.file)))
         .collect();

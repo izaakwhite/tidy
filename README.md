@@ -150,6 +150,32 @@ tidy -nq                     # report only, silent when clean
 `.gitignore` is respected, and `node_modules`, `dist`, `build`, `target` and
 `.git` are always skipped.
 
+## Config file
+
+Put shared settings in `tidy.toml`. It is looked for in the current directory
+and then in each parent, up to the git root. Every key is optional:
+
+```toml
+exclude = ["vendor/**", "*.min.css"]
+threshold = 0.8
+min-decls = 3
+sx-spacing = 4
+tw-prefix = "tw-"
+strict = true
+unsafe-fixes = false
+disable = ["duplicate/partial", "move"]
+```
+
+- A flag given on the command line wins over the file. `exclude` is added to
+  any `-e`.
+- `exclude` globs are relative to the directory holding `tidy.toml`.
+- `disable` takes a category or `category/sub`. Naming a check on the command
+  line runs it anyway: `-d=partial` overrides `duplicate/partial` and
+  `duplicate`, and `-m` overrides `move`. A bare `-d` still honours a disabled
+  `duplicate/partial`.
+- `strict` and `unsafe-fixes` set to `true` cannot be switched off by a flag.
+- Unknown keys, unknown check names and out-of-range values exit with `2`.
+
 ## What it flags
 
 | Category / sub | Severity | Fix | Example |
