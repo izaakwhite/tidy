@@ -7,7 +7,7 @@ const colors = [
   { name: "ink", swatch: "bg-ink", use: "Text on pink, and the code panels." },
   { name: "page", swatch: "bg-page", use: "Behind everything else. Switches with dark mode." },
   { name: "line", swatch: "bg-line", use: "Rules between rows." },
-  { name: "caret", swatch: "bg-caret", use: "The carets in the headline, on pink only." },
+  { name: "flag", swatch: "bg-flag", use: "The flagged word in the headline and its carets, on pink only. Never red on pink." },
   { name: "lift", swatch: "bg-lift", use: "The solid shadow under the demo panels." },
   { name: "duplicate", swatch: "bg-duplicate", use: "Duplicate findings." },
   { name: "use", swatch: "bg-use", use: "Should-use findings." },

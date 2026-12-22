@@ -91,9 +91,9 @@ export function Home() {
         <div className="shell pt-10 md:pt-16">
           <h1 className="max-w-[11em] text-display leading-[1.12] font-extrabold tracking-tight">
             You already{" "}
-            <span className="relative inline-block">
+            <span className="relative inline-block text-flag">
               wrote
-              <span aria-hidden className="absolute inset-x-0 top-[3.45em] flex justify-between font-mono text-[0.3em] leading-none font-bold tracking-normal text-caret">
+              <span aria-hidden className="absolute inset-x-0 top-[3.45em] flex justify-between font-mono text-[0.3em] leading-none font-bold tracking-normal">
                 {Array.from({ length: 14 }, (_, i) => <span key={i}>^</span>)}
               </span>
             </span>{" "}
