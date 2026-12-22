@@ -42,6 +42,21 @@ pub struct Rule {
     pub file: PathBuf,
     pub line: usize,
     pub span: (usize, usize),
+    pub scoped: bool,
+}
+
+impl Rule {
+    pub fn scope(&self) -> Option<&Path> {
+        self.scoped.then_some(self.file.as_path())
+    }
+
+    pub fn applies_to(&self, markup: &Path) -> bool {
+        self.scope().is_none_or(|file| file == markup)
+    }
+}
+
+pub fn is_css_module(file: &Path) -> bool {
+    file.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().contains(".module."))
 }
 
 pub fn strip_comments(src: &str, line_comments: bool) -> String {
@@ -410,6 +425,7 @@ impl Parser<'_> {
                         file: self.file.to_path_buf(),
                         line,
                         span,
+                        scoped: is_css_module(self.file),
                     });
                 }
                 out.extend(inner_out);
@@ -441,6 +457,7 @@ impl Parser<'_> {
                 file: self.file.to_path_buf(),
                 line,
                 span,
+                scoped: is_css_module(self.file),
             });
         }
         out.extend(nested_out);

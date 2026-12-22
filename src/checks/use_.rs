@@ -7,6 +7,7 @@ use crate::walk::rel;
 use colored::Colorize;
 use regex::Regex;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::LazyLock;
 
 static SINGLE_CLASS: LazyLock<Regex> =
@@ -61,10 +62,11 @@ impl<'a> ClassIndex<'a> {
         ClassIndex { defs }
     }
 
-    pub fn classify<'i>(&'i self, style: &InlineStyle, opts: &Options) -> Match<'i, 'a> {
+    pub fn classify<'i>(&'i self, style: &InlineStyle, markup: &Path, opts: &Options) -> Match<'i, 'a> {
         let inline = effective(&style.decls);
+        let usable = || self.defs.iter().filter(|d| d.rule.applies_to(markup));
         let mut exact: Vec<&ClassDef> = Vec::new();
-        for d in &self.defs {
+        for d in usable() {
             if d.map == inline && !exact.iter().any(|e| e.name == d.name) {
                 exact.push(d);
             }
@@ -72,9 +74,7 @@ impl<'a> ClassIndex<'a> {
         if !exact.is_empty() {
             return Match::Exact(exact);
         }
-        let superset = self
-            .defs
-            .iter()
+        let superset = usable()
             .filter(|d| d.map.len() < inline.len() && d.map.iter().all(|(p, v)| inline.get(p) == Some(v)))
             .max_by_key(|d| (d.map.len(), std::cmp::Reverse(d.rule.line)));
         if let Some(def) = superset {
@@ -82,7 +82,7 @@ impl<'a> ClassIndex<'a> {
             return Match::Superset { def, extra };
         }
         let mut best: Option<(&ClassDef, usize, f64)> = None;
-        for d in &self.defs {
+        for d in usable() {
             let (shared, sim) = similarity(&inline, &d.map);
             if shared >= opts.min_decls && sim >= opts.threshold && best.is_none_or(|(_, _, s)| sim > s) {
                 best = Some((d, shared, sim));
@@ -378,6 +378,17 @@ mod tests {
         let tsx = "<div style={{ width: `${p}%` }}/><div style={{ color: c }}/>";
         let p = project(&[("g.css", CSS)], &[("c.tsx", tsx)]);
         assert!(run_all(&p).is_empty());
+    }
+
+    #[test]
+    fn scoped_classes_are_only_suggested_in_their_own_file() {
+        let module = ".root { text-align: right }";
+        let other = "<style scoped>.far { text-align: right }</style>";
+        let own = "<p style=\"text-align: right\"/><style scoped>.near { text-align: right }</style>";
+        let p = project(&[("a.module.css", module)], &[("a.vue", other), ("b.vue", own)]);
+        let f = run_all(&p);
+        assert_eq!(subs(&f), vec!["use/exact"]);
+        assert!(f[0].summary.contains("equals .near") && !f[0].summary.contains("also matches"), "{}", f[0].summary);
     }
 
     const SX_CSS: &str = ".center-text { text-align: center; color: #333 }\n.pad-2 { padding: 16px }\n.right { text-align: right }";

@@ -62,7 +62,7 @@ pub fn conflict(project: &Project, prefix: &str) -> Vec<Finding> {
     let index = StyleIndex::new(&project.rules);
     let mut out = Vec::new();
     for m in &project.markups {
-        for c in &m.classes {
+        for c in m.classes.iter().filter(|c| !c.branching) {
             let mut seen = HashSet::new();
             let tokens: Vec<&str> = c.tokens.iter().map(String::as_str).filter(|t| seen.insert(*t)).collect();
             let utils: Vec<Utility> = tokens.iter().filter_map(|t| tailwind::parse(t, prefix)).collect();
@@ -203,6 +203,10 @@ impl<'a> StyleIndex<'a> {
         }
         StyleIndex { rules: by_class, compound }
     }
+
+    fn rules_for(&self, class: &str, m: &Markup) -> Vec<&'a Rule> {
+        self.rules.get(class).into_iter().flatten().copied().filter(|r| r.applies_to(&m.path)).collect()
+    }
 }
 
 fn is_modifier(base: &str, other: &str) -> bool {
@@ -254,13 +258,13 @@ fn decl_loc(r: &Rule, prop: &str, class: &str) -> Location {
 
 fn stylesheet_findings(m: &Markup, c: &ClassAttr, plain: &[&str], index: &StyleIndex, out: &mut Vec<Finding>) {
     for (i, a) in plain.iter().enumerate() {
-        let Some(ra) = index.rules.get(a) else { continue };
+        let ra = index.rules_for(a, m);
         for b in &plain[i + 1..] {
-            let Some(rb) = index.rules.get(b) else { continue };
+            let rb = index.rules_for(b, m);
             if intentional(a, b, &index.compound) {
                 continue;
             }
-            let cl = clashes(ra, rb);
+            let cl = clashes(&ra, &rb);
             if cl.is_empty() {
                 continue;
             }

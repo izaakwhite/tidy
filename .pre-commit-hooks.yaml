@@ -4,4 +4,5 @@
   entry: tidy --staged
   language: rust
   pass_filenames: true
-  files: \.(css|scss|less|pcss|styl|html?|jsx|tsx|js|ts|vue|svelte|astro|php|erb|hbs|twig)$
+  require_serial: true
+  files: \.(css|scss|less|pcss|postcss|styl|stylus|html?|jsx|tsx|js|ts|mjs|cjs|vue|svelte|astro|php|erb|hbs|handlebars|twig)$

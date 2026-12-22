@@ -1,10 +1,11 @@
-use super::{Category, Finding, Location, Options, Project, Severity, decl_text, effective, similarity};
-use crate::css::Rule;
+use super::{Category, Finding, Location, Options, Project, Severity, decl_text, effective, outranks, similarity};
+use crate::css::{Decl, Rule};
 use crate::fix::{Edit, Fix, Safety, decl_removal};
 use crate::markup::Markup;
 use crate::walk::rel;
 use colored::Colorize;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 
 fn ctx_suffix(ctx: &str) -> String {
     if ctx.is_empty() { String::new() } else { format!(" inside {ctx}") }
@@ -40,7 +41,7 @@ pub fn rule_loc(r: &Rule, label: &str) -> Location {
 pub fn classes(markups: &[Markup]) -> Vec<Finding> {
     let mut out = Vec::new();
     for m in markups {
-        for c in &m.classes {
+        for c in m.classes.iter().filter(|c| !c.branching) {
             let mut seen = HashSet::new();
             let mut dups: Vec<&str> = Vec::new();
             for t in &c.tokens {
@@ -76,22 +77,32 @@ pub fn classes(markups: &[Markup]) -> Vec<Finding> {
 
             let (s, e) = c.value_span;
             let raw = &m.src[s..e];
-            let raw_tokens: Vec<&str> = raw.split_whitespace().collect();
-            let fix = (c.fixable && raw_tokens.len() == c.tokens.len()).then(|| Fix {
+            let fix = c.fixable.then(|| Fix {
                 file: m.path.clone(),
                 edits: vec![Edit { start: s, end: e, text: deduped.join(" ") }],
                 safety: Safety::Safe,
                 description: format!("removed duplicate class {names}"),
             });
             let message = format!("{bold_names} repeated in {attr}=\"{}\"", rendered.join(" "));
-            let hint = format!("→ {attr}=\"{}\"", deduped.join(" ")).green().to_string();
+            let action = if c.fixable {
+                format!("set {attr}=\"{}\"", deduped.join(" "))
+            } else {
+                format!("remove the repeated {names} from {attr}")
+            };
+            let hint = if c.fixable {
+                format!("→ {attr}=\"{}\"", deduped.join(" "))
+            } else {
+                format!("→ remove the repeated {names}")
+            }
+            .green()
+            .to_string();
             out.push(Finding {
                 category: Category::Duplicate,
                 sub: "classes",
                 severity: Severity::Error,
                 locations: vec![Location::at(&m.path, c.line, repeat_span(raw, s, dups[0]).unwrap_or((s, e)), "repeated")],
                 summary: format!("{attr}=\"{}\" repeats {names}", c.tokens.join(" ")),
-                action: format!("set {attr}=\"{}\"", deduped.join(" ")),
+                action,
                 details: format!("{message}\n{hint}"),
                 message,
                 notes: Vec::new(),
@@ -121,12 +132,12 @@ fn repeat_span(raw: &str, base: usize, token: &str) -> Option<(usize, usize)> {
 }
 
 pub fn selectors(rules: &[Rule]) -> Vec<Finding> {
-    let mut groups: BTreeMap<(&str, &str), Vec<&Rule>> = BTreeMap::new();
+    let mut groups: BTreeMap<(&str, &str, Option<&Path>), Vec<&Rule>> = BTreeMap::new();
     for r in rules {
-        groups.entry((r.selector.as_str(), r.context.as_str())).or_default().push(r);
+        groups.entry((r.selector.as_str(), r.context.as_str(), r.scope())).or_default().push(r);
     }
     let mut out = Vec::new();
-    for ((sel, ctx), mut rs) in groups {
+    for ((sel, ctx, _), mut rs) in groups {
         if rs.len() < 2 {
             continue;
         }
@@ -201,7 +212,7 @@ pub fn selectors(rules: &[Rule]) -> Vec<Finding> {
     out
 }
 
-type BlockKey<'a> = (&'a str, Vec<(&'a str, &'a str)>);
+type BlockKey<'a> = (&'a str, Vec<(&'a str, &'a str)>, Option<&'a Path>);
 
 pub fn blocks(rules: &[Rule], opts: &Options) -> Vec<Finding> {
     let mut groups: BTreeMap<BlockKey, Vec<&Rule>> = BTreeMap::new();
@@ -211,12 +222,12 @@ pub fn blocks(rules: &[Rule], opts: &Options) -> Vec<Finding> {
             continue;
         }
         groups
-            .entry((r.context.as_str(), map.into_iter().collect()))
+            .entry((r.context.as_str(), map.into_iter().collect(), r.scope()))
             .or_default()
             .push(r);
     }
     let mut out = Vec::new();
-    for ((ctx, decls), mut rs) in groups {
+    for ((ctx, decls, _), mut rs) in groups {
         if rs.len() < 2 {
             continue;
         }
@@ -290,6 +301,49 @@ pub fn is_fallback(prev: &str, cur: &str) -> bool {
         || (has(cur, MODERN_UNITS) && !has(prev, MODERN_UNITS))
 }
 
+fn decl_loc(r: &Rule, d: &Decl, label: &str) -> Location {
+    if d.span == (0, 0) { Location::new(&r.file, d.line) } else { Location::at(&r.file, d.line, d.span, label) }
+}
+
+fn ignored_finding(r: &Rule, winner: &Decl, ignored: &Decl) -> Finding {
+    let ignored_text = format!("{}: {}", ignored.prop, ignored.value);
+    let message = format!(
+        "{} sets {} twice ({} then {})",
+        r.selector.bold(),
+        ignored.prop.bold(),
+        winner.value.bold(),
+        ignored.value
+    );
+    let hint = format!(
+        "{} {} {}",
+        "→ ignored because of !important: delete".green(),
+        ignored_text.red().strikethrough(),
+        format!("at line {}", ignored.line).green()
+    );
+    let notes = ctx_note(&r.context);
+    Finding {
+        category: Category::Duplicate,
+        sub: "props",
+        severity: Severity::Warning,
+        locations: vec![decl_loc(r, winner, "wins (!important)"), decl_loc(r, ignored, "ignored")],
+        summary: format!(
+            "{} sets {} twice ({} then {}), second is ignored because the first is !important{}",
+            r.selector,
+            ignored.prop,
+            winner.value,
+            ignored.value,
+            ctx_suffix(&r.context)
+        ),
+        action: format!("delete `{ignored_text}` at line {}", ignored.line),
+        details: compose(&message, &notes, &hint),
+        message,
+        notes,
+        hint,
+        related: Vec::new(),
+        fix: None,
+    }
+}
+
 pub fn props(project: &Project) -> Vec<Finding> {
     let mut out = Vec::new();
     for r in &project.rules {
@@ -297,6 +351,11 @@ pub fn props(project: &Project) -> Vec<Finding> {
         for (i, d) in r.decls.iter().enumerate() {
             let Some(prev_i) = last.insert(d.prop.as_str(), i) else { continue };
             let prev = &r.decls[prev_i];
+            if outranks(&prev.value, &d.value) {
+                last.insert(d.prop.as_str(), prev_i);
+                out.push(ignored_finding(r, prev, d));
+                continue;
+            }
             let (severity, summary, action, details) = if prev.value == d.value {
                 (
                     Severity::Error,
@@ -364,22 +423,21 @@ pub fn props(project: &Project) -> Vec<Finding> {
                 .then(|| project.source(&r.file))
                 .flatten()
                 .map(|src| {
-                    let (start, end) = decl_removal(src, prev.span);
                     Fix {
                         file: r.file.clone(),
-                        edits: vec![Edit { start, end, text: String::new() }],
+                        edits: decl_removal(src, prev.span)
+                            .into_iter()
+                            .map(|(start, end)| Edit { start, end, text: String::new() })
+                            .collect(),
                         safety: Safety::Safe,
                         description: format!("removed duplicate `{}: {}` at line {}", prev.prop, prev.value, prev.line),
                     }
                 });
-            let decl_loc = |x: &crate::css::Decl, label: &str| {
-                if x.span == (0, 0) { Location::new(&r.file, x.line) } else { Location::at(&r.file, x.line, x.span, label) }
-            };
             out.push(Finding {
                 category: Category::Duplicate,
                 sub: "props",
                 severity,
-                locations: vec![decl_loc(prev, labels[0]), decl_loc(d, labels[1])],
+                locations: vec![decl_loc(r, prev, labels[0]), decl_loc(r, d, labels[1])],
                 summary: format!("{summary}{}", ctx_suffix(&r.context)),
                 action,
                 details: format!("{details}{}", ctx_line(&r.context)),
@@ -422,7 +480,7 @@ pub fn partial(rules: &[Rule], opts: &Options) -> Vec<Finding> {
         for (j, shared) in counts {
             let b = &maps[j];
             let (ra, rb) = (&rules[i], &rules[j]);
-            if shared < min_shared || a == b || ra.context != rb.context || ra.selector == rb.selector {
+            if shared < min_shared || a == b || ra.context != rb.context || ra.scope() != rb.scope() || ra.selector == rb.selector {
                 continue;
             }
             let (_, sim) = similarity(a, b);
@@ -494,6 +552,44 @@ mod tests {
         assert!(ok[0]);
         assert!(out.starts_with(r#"<div class="card shadow">"#));
         assert!(f[1].fix.is_none(), "template literal with ${{}} is not fixable");
+    }
+
+    #[test]
+    fn template_code_and_concatenation_are_never_touched() {
+        let sources = [
+            ("a.erb", "<div class=\"btn <%= foo %> <%= bar %>\">"),
+            ("a.php", "<div class=\"btn <?php echo a(); ?> <?php echo b(); ?>\">"),
+            ("a.js", "const h = '<p class=\"a ' + b + ' c ' + d + '\">x</p>';"),
+            ("a.hbs", "<p class=\"{{#if x}} a {{else}} a b {{/if}}\">"),
+        ];
+        assert!(classes(&project(&[], &sources).markups).is_empty());
+        let f = classes(&project(&[], &[("b.erb", "<p class=\"btn <%= foo %> btn\">")]).markups);
+        assert_eq!(f.len(), 1);
+        assert!(f[0].fix.is_none());
+        assert_eq!(f[0].action, "remove the repeated \"btn\" from class");
+    }
+
+    #[test]
+    fn scoped_rules_are_compared_within_their_file_only() {
+        let css = ".root { a: 1; b: 2; c: 3 }";
+        let vue = "<style scoped>.t { d: 1; e: 2; f: 3 }</style>";
+        let p = project(&[("A.module.css", css), ("B.module.css", css)], &[("A.vue", vue), ("B.vue", vue)]);
+        assert!(super::super::run(&p, &Options::default(), &super::super::Selection::all()).is_empty());
+        let twice = format!("{css}\n{css}");
+        let p = project(&[("A.module.css", &twice)], &[]);
+        assert_eq!(selectors(&p.rules).len(), 1);
+        assert_eq!(blocks(&p.rules, &Options::default()).len(), 1);
+    }
+
+    #[test]
+    fn important_beats_a_later_normal_declaration() {
+        let p = project(&[("a.css", ".i { color: red !important; color: blue; color: green }")], &[]);
+        let f = props(&p);
+        assert_eq!(f.len(), 2);
+        assert!(f[0].summary.contains("second is ignored"), "{}", f[0].summary);
+        assert_eq!(f[0].action, "delete `color: blue` at line 1");
+        assert_eq!(f[1].action, "delete `color: green` at line 1");
+        assert_eq!(effective(&p.rules[0].decls)["color"], "red !important");
     }
 
     #[test]

@@ -57,7 +57,25 @@ pub fn apply_to_str(src: &str, fixes: &[&Fix]) -> (String, Vec<bool>) {
     (out, applied)
 }
 
-pub fn decl_removal(src: &str, span: (usize, usize)) -> (usize, usize) {
+pub fn decl_removal(src: &str, span: (usize, usize)) -> Vec<(usize, usize)> {
+    match semicolon_after_comment(src, span.1) {
+        Some(semi) => vec![span, (semi, semi + 1)],
+        None => vec![contiguous_removal(src, span)],
+    }
+}
+
+fn semicolon_after_comment(src: &str, end: usize) -> Option<usize> {
+    let mut rest = src[end..].trim_start();
+    if !rest.starts_with("/*") {
+        return None;
+    }
+    while let Some(comment) = rest.strip_prefix("/*") {
+        rest = comment[comment.find("*/")? + 2..].trim_start();
+    }
+    rest.starts_with(';').then(|| src.len() - rest.len())
+}
+
+fn contiguous_removal(src: &str, span: (usize, usize)) -> (usize, usize) {
     let b = src.as_bytes();
     let (start, mut end) = span;
     let blank = |c: u8| c == b' ' || c == b'\t';
@@ -92,16 +110,26 @@ mod tests {
     fn decl_removal_keeps_formatting() {
         let css = ".w {\n  color: red;\n  color: red;\n}\n";
         let s = css.find("color").unwrap();
-        let (a, b) = decl_removal(css, (s, s + "color: red".len()));
+        let (a, b) = contiguous_removal(css, (s, s + "color: red".len()));
         let mut out = css.to_string();
         out.replace_range(a..b, "");
         assert_eq!(out, ".w {\n  color: red;\n}\n");
         let css = ".w{color:red ; color:red}";
-        let (a, b) = decl_removal(css, (3, 12));
+        let (a, b) = contiguous_removal(css, (3, 12));
         assert_eq!(&css[a..b], "color:red ; ");
         let crlf = "a {\r\n\tx: 1;\r\n\tx: 1;\r\n}";
-        let (a, b) = decl_removal(crlf, (6, 10));
+        let (a, b) = contiguous_removal(crlf, (6, 10));
         assert_eq!(&crlf[a..b], "\tx: 1;\r\n");
+    }
+
+    #[test]
+    fn decl_removal_keeps_a_comment_without_a_stray_semicolon() {
+        let css = ".y { color: red /* keep */; color: red; }";
+        let mut out = css.to_string();
+        for (a, b) in decl_removal(css, (5, 15)).into_iter().rev() {
+            out.replace_range(a..b, "");
+        }
+        assert_eq!(out, ".y {  /* keep */ color: red; }");
     }
 
     fn fix(edits: &[(usize, usize, &str)]) -> Fix {

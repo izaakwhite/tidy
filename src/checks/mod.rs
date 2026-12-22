@@ -154,7 +154,18 @@ impl Selection {
 }
 
 pub fn effective(decls: &[Decl]) -> BTreeMap<&str, &str> {
-    decls.iter().map(|d| (d.prop.as_str(), d.value.as_str())).collect()
+    let mut map: BTreeMap<&str, &str> = BTreeMap::new();
+    for d in decls {
+        if map.get(d.prop.as_str()).is_some_and(|winner| outranks(winner, &d.value)) {
+            continue;
+        }
+        map.insert(&d.prop, &d.value);
+    }
+    map
+}
+
+pub fn outranks(earlier: &str, later: &str) -> bool {
+    earlier.ends_with("!important") && !later.ends_with("!important")
 }
 
 pub fn similarity(a: &BTreeMap<&str, &str>, b: &BTreeMap<&str, &str>) -> (usize, f64) {
@@ -207,7 +218,7 @@ pub fn run(project: &Project, opts: &Options, sel: &Selection) -> Vec<Finding> {
                 if style.dynamic || style.decls.is_empty() {
                     continue;
                 }
-                match index.classify(style, opts) {
+                match index.classify(style, &m.path, opts) {
                     use_::Match::Exact(defs) => {
                         if sel.enabled(Use, "exact") {
                             out.push(use_::exact_finding(m, style, &defs));

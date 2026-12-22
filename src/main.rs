@@ -1,4 +1,5 @@
 mod checks;
+mod class_value;
 mod cli;
 mod css;
 mod diag;

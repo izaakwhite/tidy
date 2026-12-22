@@ -1,3 +1,4 @@
+use crate::class_value;
 use crate::css::{self, Decl, LineIndex, Rule, Syntax};
 use regex::Regex;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,16 @@ impl MarkupKind {
         !matches!(self, MarkupKind::Jsx | MarkupKind::Script)
     }
 
+    fn scopes_style_block(self, attrs: &str) -> bool {
+        let has = |names: &[&str]| attrs.split([' ', '\t', '\r', '\n', '=']).any(|a| names.contains(&a));
+        match self {
+            MarkupKind::Vue => has(&["scoped", "module"]),
+            MarkupKind::Svelte => !has(&["global"]),
+            MarkupKind::Astro => !has(&["is:global"]),
+            _ => false,
+        }
+    }
+
     pub fn style_block_should_move(self) -> bool {
         matches!(self, MarkupKind::Html | MarkupKind::Template)
     }
@@ -50,6 +61,7 @@ pub struct ClassAttr {
     pub value_span: (usize, usize),
     pub tokens: Vec<String>,
     pub fixable: bool,
+    pub branching: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,16 +141,56 @@ static NUMBER_RE: LazyLock<Regex> =
 static IDENT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z_$][\w$]*$").unwrap());
 
 const UNITLESS: &[&str] = &[
-    "opacity",
-    "z-index",
+    "animation-iteration-count",
+    "aspect-ratio",
+    "border-image-outset",
+    "border-image-slice",
+    "border-image-width",
+    "box-flex",
+    "box-flex-group",
+    "box-ordinal-group",
+    "column-count",
+    "columns",
+    "fill-opacity",
     "flex",
     "flex-grow",
+    "flex-negative",
+    "flex-order",
+    "flex-positive",
     "flex-shrink",
+    "flood-opacity",
     "font-weight",
+    "grid-area",
+    "grid-column",
+    "grid-column-end",
+    "grid-column-span",
+    "grid-column-start",
+    "grid-row",
+    "grid-row-end",
+    "grid-row-span",
+    "grid-row-start",
+    "line-clamp",
     "line-height",
+    "opacity",
     "order",
+    "orphans",
+    "scale",
+    "stop-opacity",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
+    "tab-size",
+    "widows",
+    "z-index",
     "zoom",
 ];
+
+fn is_unitless(prop: &str) -> bool {
+    let standard = ["-webkit-", "-moz-", "-ms-", "-o-"].iter().find_map(|p| prop.strip_prefix(p)).unwrap_or(prop);
+    prop.starts_with("--") || UNITLESS.contains(&standard)
+}
 
 pub const DEFAULT_SX_SPACING: f64 = 8.0;
 
@@ -152,22 +204,16 @@ pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64)
     let mut classes = Vec::new();
     for caps in CLASS_RE.captures_iter(&src) {
         let attr = caps.get(1).unwrap();
-        let Some((gi, value)) = (2..=6).find_map(|g| caps.get(g).map(|m| (g, m))) else {
+        let Some(value) = (2..=6).find_map(|g| caps.get(g)) else {
             continue;
         };
-        let raw = value.as_str();
-        let template = gi == 6;
-        let cleaned = if template { strip_template_exprs(raw) } else { raw.to_string() };
-        let tokens = cleaned
-            .split_whitespace()
-            .filter(|t| !t.contains(['$', '{', '}']))
-            .map(str::to_string)
-            .collect();
+        let parsed = class_value::parse(value.as_str());
         classes.push(ClassAttr {
             line: lines.line(attr.start()),
             value_span: (value.start(), value.end()),
-            tokens,
-            fixable: !template || !raw.contains("${"),
+            tokens: parsed.tokens,
+            fixable: !parsed.dynamic,
+            branching: parsed.branching,
         });
     }
 
@@ -259,7 +305,10 @@ pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64)
             } else {
                 Syntax::Css
             };
-            let rules = css::parse_at(body.as_str(), path, lines.line(body.start()), body.start(), syntax);
+            let mut rules = css::parse_at(body.as_str(), path, lines.line(body.start()), body.start(), syntax);
+            if kind.scopes_style_block(&attrs) {
+                rules.iter_mut().for_each(|r| r.scoped = true);
+            }
             let whole = caps.get(0).unwrap();
             blocks.push(StyleBlock {
                 line: lines.line(whole.start()),
@@ -368,24 +417,6 @@ fn element_classes(src: &str, pos: usize, classes: &[ClassAttr]) -> Option<Eleme
     Some(ElementClasses { index, tokens: c.tokens.clone(), span: c.value_span, tag: tag.span })
 }
 
-fn strip_template_exprs(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(pos) = rest.find("${") {
-        out.push_str(&rest[..pos]);
-        out.push(' ');
-        let after = &rest[pos + 1..];
-        match match_brace(after, 0) {
-            Some(close) => rest = &after[close + 1..],
-            None => {
-                rest = "";
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 pub fn match_brace(s: &str, open: usize) -> Option<usize> {
     let b = s.as_bytes();
     let mut depth = 0usize;
@@ -477,7 +508,7 @@ pub fn parse_jsx_style(obj: &str, line: usize) -> Option<Vec<Decl>> {
             s.to_string()
         } else if NUMBER_RE.is_match(raw_val) {
             let n: f64 = raw_val.parse().ok()?;
-            if n == 0.0 || UNITLESS.contains(&prop.as_str()) || prop.starts_with("--") {
+            if n == 0.0 || is_unitless(&prop) {
                 raw_val.to_string()
             } else {
                 format!("{raw_val}px")
@@ -539,7 +570,7 @@ fn sx_unit(prop: &str) -> SxUnit {
         "width" | "height" | "min-width" | "max-width" | "min-height" | "max-height" => SxUnit::Sizing,
         "border-radius" => SxUnit::Radius,
         "border" | "border-top" | "border-right" | "border-bottom" | "border-left" => SxUnit::Border,
-        p if UNITLESS.contains(&p) || p.starts_with("--") => SxUnit::Unitless,
+        p if is_unitless(p) => SxUnit::Unitless,
         _ => SxUnit::Px,
     }
 }
@@ -699,6 +730,23 @@ mod tests {
         assert!(parse_jsx_style("...base, color: 'red'", 1).is_none());
         assert!(parse_jsx_style("width: `${w}px`", 1).is_none());
         assert!(parse_jsx_style("[k]: 'red'", 1).is_none());
+    }
+
+    #[test]
+    fn unitless_numbers_get_no_px() {
+        let d = parse_jsx_style("aspectRatio: 1, gridRow: 2, columnCount: 3, WebkitLineClamp: 4, columnGap: 5", 1).unwrap();
+        let values: Vec<_> = d.iter().map(|d| d.value.as_str()).collect();
+        assert_eq!(values, vec!["1", "2", "3", "4", "5px"]);
+        assert_eq!(sx("aspectRatio: 1, gridColumn: 2"), vec!["aspect-ratio:1", "grid-column:2"]);
+    }
+
+    #[test]
+    fn scoped_style_blocks() {
+        let scoped = |attrs: &str, kind| ex(&format!("<style{attrs}>.a {{ color: red }}</style>"), kind).blocks[0].rules[0].scoped;
+        assert!(scoped(" scoped lang=\"scss\"", MarkupKind::Vue) && scoped(" module", MarkupKind::Vue));
+        assert!(!scoped("", MarkupKind::Vue) && !scoped("", MarkupKind::Html));
+        assert!(scoped("", MarkupKind::Svelte) && scoped("", MarkupKind::Astro));
+        assert!(!scoped(" is:global", MarkupKind::Astro));
     }
 
     #[test]
