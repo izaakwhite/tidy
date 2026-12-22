@@ -3,6 +3,7 @@ mod check_name;
 mod checks;
 mod class_value;
 mod cli;
+mod comments;
 mod config;
 mod css;
 mod diag;

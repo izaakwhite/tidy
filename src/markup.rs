@@ -1,4 +1,5 @@
 use crate::class_value;
+use crate::comments;
 use crate::css::{self, Decl, LineIndex, Rule, Syntax};
 use regex::Regex;
 use std::path::{Path, PathBuf};
@@ -118,6 +119,7 @@ pub struct Markup {
     pub path: PathBuf,
     pub kind: MarkupKind,
     pub src: String,
+    pub code: String,
     pub classes: Vec<ClassAttr>,
     pub styles: Vec<InlineStyle>,
     pub blocks: Vec<StyleBlock>,
@@ -201,8 +203,9 @@ pub fn extract(path: &Path, src: String, kind: MarkupKind) -> Markup {
 
 pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64) -> Markup {
     let lines = LineIndex::new(&src);
+    let code = comments::blank_markup_comments(&src, kind, path);
     let mut classes = Vec::new();
-    for caps in CLASS_RE.captures_iter(&src) {
+    for caps in CLASS_RE.captures_iter(&code) {
         let attr = caps.get(1).unwrap();
         let Some(value) = (2..=6).find_map(|g| caps.get(g)) else {
             continue;
@@ -218,13 +221,13 @@ pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64)
     }
 
     let mut styles = Vec::new();
-    for caps in STYLE_RE.captures_iter(&src) {
+    for caps in STYLE_RE.captures_iter(&code) {
         let attr = caps.get(1).unwrap();
         let line = lines.line(attr.start());
         if let Some(open) = caps.get(4) {
-            let close = match_brace(&src, open.start());
+            let close = match_brace(&code, open.start());
             let Some(close) = close else { continue };
-            let inner = src[open.start() + 1..close].trim();
+            let inner = code[open.start() + 1..close].trim();
             let obj = inner
                 .strip_prefix('{')
                 .and_then(|s| s.strip_suffix('}'))
@@ -260,11 +263,11 @@ pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64)
     }
 
     if matches!(kind, MarkupKind::Jsx | MarkupKind::Script) {
-        for caps in SX_RE.captures_iter(&src) {
+        for caps in SX_RE.captures_iter(&code) {
             let attr = caps.get(1).unwrap();
             let open = caps.get(2).unwrap().start();
-            let Some(close) = match_brace(&src, open) else { continue };
-            let inner = src[open + 1..close].trim();
+            let Some(close) = match_brace(&code, open) else { continue };
+            let inner = code[open + 1..close].trim();
             let obj = inner
                 .strip_prefix('{')
                 .and_then(|s| s.strip_suffix('}'))
@@ -288,12 +291,12 @@ pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64)
     }
 
     for style in &mut styles {
-        style.element_classes = element_classes(&src, style.span.0, &classes);
+        style.element_classes = element_classes(&code, style.span.0, &classes);
     }
 
     let mut blocks = Vec::new();
     if kind.has_style_blocks() {
-        for caps in STYLE_BLOCK_RE.captures_iter(&src) {
+        for caps in STYLE_BLOCK_RE.captures_iter(&code) {
             let attrs = caps.get(1).unwrap().as_str().to_ascii_lowercase();
             let body = caps.get(2).unwrap();
             let syntax = if attrs.contains("scss") || attrs.contains("sass") {
@@ -322,6 +325,7 @@ pub fn extract_with(path: &Path, src: String, kind: MarkupKind, sx_spacing: f64)
         path: path.to_path_buf(),
         kind,
         src,
+        code,
         classes,
         styles,
         blocks,

@@ -268,9 +268,26 @@ Files that import a renderer without stylesheets (`react-native`, `next/og`,
 `@vercel/og`, `satori`, `@react-pdf/renderer`, `@react-email/*`) are not
 counted. `--single-use` also reports styles used once.
 
+`duplicate/blocks` and `duplicate/partial` never suggest merging a rule whose
+selector has a vendor-prefixed pseudo (`::-webkit-*`, `:-moz-*`, `::-ms-*`)
+with a different selector, because browsers drop the whole rule when one
+selector is unknown. Copies of the same selector are still reported.
+
 `duplicate/props` skips deliberate fallbacks: vendor values
 (`display: -webkit-box; display: flex`) and a later `var()`, `calc()`,
-gradient, `clamp()`, `dvh` and similar.
+gradient, `clamp()`, `dvh` and similar. It also skips an opaque color followed
+by a color with alpha (`rgba()`, `hsla()`, slash alpha, 4 or 8 digit hex), and
+a value followed by the same value with alt text (`content: "#"; content: "#" / ""`).
+The reverse order is still reported.
+
+For an inline style with exactly one property, `use/*` skips classes that are
+components: ones with nested or descendant rules, or other rules of their own
+(states, `@media`, compound selectors, different declarations). `display: none`
+is not turned into `.inset-list` when `.inset-list .nested` exists.
+
+Commented-out markup is ignored: `<!-- -->`, `{{-- --}}` and `{{!-- --}}` (Blade,
+Handlebars), `<%# %>` (ERB), `{# #}` (Twig) and `{/* */}` (JSX, Astro, Svelte).
+`//` comments are not handled.
 
 Scoped styles are compared only within their own file: CSS modules
 (`*.module.css`), Vue `<style scoped>` / `<style module>`, and Svelte and Astro

@@ -1,12 +1,12 @@
 use super::{Category, Finding, Location, Options, Severity, decl_compact, decl_text, effective, similarity};
 use super::duplicate::rule_loc;
-use crate::css::Rule;
+use crate::css::{Rule, split_top_level};
 use crate::fix::{Edit, Fix, Safety};
 use crate::markup::{ClassAttr, InlineStyle, Markup, StyleKind};
 use crate::walk::rel;
 use colored::Colorize;
 use regex::Regex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -28,6 +28,50 @@ impl ClassDef<'_> {
 
 pub struct ClassIndex<'a> {
     pub defs: Vec<ClassDef<'a>>,
+    mentions: HashMap<String, Vec<(&'a Rule, Mention)>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mention {
+    Alone,
+    Extended,
+}
+
+static CLASS_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.(-?[A-Za-z_][\w-]*)").unwrap());
+
+fn outside_brackets(selector: &str) -> String {
+    let mut depth = 0i32;
+    selector
+        .chars()
+        .filter(|&c| {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth -= 1,
+                _ => return depth <= 0,
+            }
+            false
+        })
+        .collect()
+}
+
+fn mentions(selector: &str) -> Vec<(String, Mention)> {
+    let flat = outside_brackets(selector);
+    let compounds: Vec<&str> =
+        flat.split(|c: char| c.is_whitespace() || matches!(c, '>' | '+' | '~')).filter(|c| !c.is_empty()).collect();
+    let mut out = Vec::new();
+    for (i, compound) in compounds.iter().enumerate() {
+        let is_subject = i + 1 == compounds.len();
+        for found in CLASS_NAME.captures_iter(compound) {
+            let name = found[1].to_string();
+            let bare_class = found[0].len() == compound.len();
+            match (is_subject && bare_class, compounds.len()) {
+                (false, _) => out.push((name, Mention::Extended)),
+                (true, 1) => out.push((name, Mention::Alone)),
+                (true, _) => {}
+            }
+        }
+    }
+    out
 }
 
 type Pairs = Vec<(String, String)>;
@@ -59,12 +103,33 @@ impl<'a> ClassIndex<'a> {
             })
             .filter(|d| !d.map.is_empty())
             .collect();
-        ClassIndex { defs }
+        let mut by_name: HashMap<String, Vec<(&Rule, Mention)>> = HashMap::new();
+        for rule in rules {
+            for selector in split_top_level(&rule.selector, ',') {
+                for (name, mention) in mentions(selector) {
+                    by_name.entry(name).or_default().push((rule, mention));
+                }
+            }
+        }
+        ClassIndex { defs, mentions: by_name }
+    }
+
+    fn is_component(&self, def: &ClassDef, markup: &Path) -> bool {
+        self.mentions.get(def.name).into_iter().flatten().filter(|(r, _)| r.applies_to(markup)).any(
+            |&(rule, mention)| {
+                mention == Mention::Extended || !rule.context.is_empty() || effective(&rule.decls) != def.map
+            },
+        )
     }
 
     pub fn classify<'i>(&'i self, style: &InlineStyle, markup: &Path, opts: &Options) -> Match<'i, 'a> {
         let inline = effective(&style.decls);
-        let usable = || self.defs.iter().filter(|d| d.rule.applies_to(markup));
+        let usable = || {
+            self.defs
+                .iter()
+                .filter(|d| d.rule.applies_to(markup))
+                .filter(|d| inline.len() != 1 || !self.is_component(d, markup))
+        };
         let mut exact: Vec<&ClassDef> = Vec::new();
         for d in usable() {
             if d.map == inline && !exact.iter().any(|e| e.name == d.name) {
@@ -102,11 +167,11 @@ impl<'a> ClassIndex<'a> {
 }
 
 pub fn element_class<'m>(m: &'m Markup, style: &InlineStyle) -> Option<&'m ClassAttr> {
-    let tag_start = m.src[..style.span.0].rfind('<')?;
-    let tag_end = m.src[style.span.1..]
+    let tag_start = m.code[..style.span.0].rfind('<')?;
+    let tag_end = m.code[style.span.1..]
         .find('<')
         .map(|p| p + style.span.1)
-        .unwrap_or(m.src.len());
+        .unwrap_or(m.code.len());
     m.classes
         .iter()
         .find(|c| c.value_span.0 > tag_start && c.value_span.0 < tag_end)
@@ -347,6 +412,33 @@ mod tests {
         assert!(out.starts_with(r#"<div class="announcement center-text">a</div>"#), "{out}");
         assert!(fixes.iter().all(|x| x.safety == crate::fix::Safety::Unsafe), "use/exact is only suggested");
         assert!(out.contains(r#"<p class="center-text">b</p>"#), "{out}");
+    }
+
+    #[test]
+    fn one_property_styles_do_not_suggest_component_classes() {
+        let html = "<p style=\"display: none\">a</p>";
+        for extra in [
+            ".list { .nested { color: red } }",
+            ".list > li { color: red }",
+            ".list:hover { color: red }",
+            ".list.open { display: block }",
+            "ul.list { margin: 0 }",
+            "@media (x) { .list { display: block } }",
+            ".list { color: red }",
+        ] {
+            let css = format!(".list {{ display: none }}\n{extra}");
+            let p = project(&[("g.scss", &css)], &[("i.html", html)]);
+            let found = subs(&run_single_use(&p));
+            assert!(found.contains(&"move/inline".to_string()) && !found.contains(&"use/exact".to_string()), "{extra}");
+        }
+        for extra in ["table .list { display: table-cell }", ".list { display: none }", ".other:not(.list) { color: red }"] {
+            let css = format!(".list {{ display: none }}\n{extra}");
+            let p = project(&[("g.scss", &css)], &[("i.html", html)]);
+            assert!(subs(&run_all(&p)).contains(&"use/exact".to_string()), "{extra}");
+        }
+        let css = ".c { color: red; margin: 0 }\n.c:hover { color: blue }";
+        let p = project(&[("g.css", css)], &[("i.html", "<p style=\"color: red; margin: 0\">a</p>")]);
+        assert_eq!(subs(&run_all(&p)), vec!["use/exact"]);
     }
 
     #[test]
