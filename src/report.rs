@@ -12,6 +12,7 @@ pub struct RunInfo {
     pub files: usize,
     pub ignored: usize,
     pub baselined: usize,
+    pub skipped: usize,
     pub dry: bool,
     pub unsafe_fixes: bool,
     pub restaged: usize,
@@ -151,14 +152,22 @@ pub fn agent(findings: &[Finding], states: &[State], info: &RunInfo, brief: bool
         let _ = writeln!(out, "timing {}", parts.join(" "));
     }
     if findings.is_empty() {
-        let _ = writeln!(out, "SUMMARY clean files={}{} time_ms={}", info.files, hidden_fields(info), ms(info.elapsed));
+        let _ = writeln!(
+            out,
+            "SUMMARY clean files={}{}{} time_ms={}",
+            info.files,
+            skipped_field(info),
+            hidden_fields(info),
+            ms(info.elapsed)
+        );
     } else {
         let _ = writeln!(
             out,
-            "SUMMARY errors={} warnings={} files={} fixable={} suggested={} applied={}{} time_ms={}",
+            "SUMMARY errors={} warnings={} files={}{} fixable={} suggested={} applied={}{} time_ms={}",
             t.errors,
             t.warnings,
             info.files,
+            skipped_field(info),
             t.fixable,
             t.suggested,
             t.applied,
@@ -167,6 +176,18 @@ pub fn agent(findings: &[Finding], states: &[State], info: &RunInfo, brief: bool
         );
     }
     out
+}
+
+fn skipped_field(info: &RunInfo) -> String {
+    if info.skipped == 0 { String::new() } else { format!(" skipped={}", info.skipped) }
+}
+
+fn scanned(info: &RunInfo) -> String {
+    let files = plural(info.files, "file", "files");
+    if info.skipped == 0 {
+        return files;
+    }
+    format!("{files} · {} skipped as generated", info.skipped)
 }
 
 fn one_line(s: &str) -> String {
@@ -208,8 +229,7 @@ pub fn human(findings: &[Finding], states: &[State], info: &RunInfo, view: View,
     if findings.is_empty() {
         let mut t = new_table();
         let counts: String = hidden(info).iter().map(|(name, n)| format!("{n} {name} · ")).collect();
-        let files = plural(info.files, "file", "files");
-        let mut text = format!("No reuse issues · {files} · {counts}{}", format_duration(info.elapsed))
+        let mut text = format!("No reuse issues · {} · {counts}{}", scanned(info), format_duration(info.elapsed))
             .green()
             .bold()
             .to_string();
@@ -359,6 +379,9 @@ fn summary_box(findings: &[Finding], states: &[State], info: &RunInfo, phases: O
             plural(tl.warnings, "warning", "warnings").yellow().bold().to_string(),
             format!("{} scanned", plural(info.files, "file", "files")).dimmed().to_string(),
         ]
+        .into_iter()
+        .chain((info.skipped > 0).then(|| format!("{} skipped as generated", info.skipped).dimmed().to_string()))
+        .collect::<Vec<_>>()
         .join(&dot),
         false,
     ));

@@ -161,6 +161,9 @@ pub struct Cli {
 
     #[arg(long, help = "Update tidy to the latest GitHub release (with -n/--dry: only check)")]
     pub update: bool,
+
+    #[arg(long = "include-generated", help = "Also scan minified files (a .min. name or very long lines), which are skipped by default")]
+    pub include_generated: bool,
 }
 
 fn parse_threshold(s: &str) -> Result<f64, String> {

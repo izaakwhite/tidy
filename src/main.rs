@@ -7,7 +7,9 @@ mod config;
 mod css;
 mod diag;
 mod fix;
+mod generated;
 mod git;
+mod load;
 mod markup;
 mod report;
 mod suppress;
@@ -16,19 +18,20 @@ mod theme;
 mod update;
 mod walk;
 
-use checks::{Finding, Options, Project, Selection};
+use checks::{Finding, Options, Selection};
 use clap::{ArgMatches, CommandFactory, FromArgMatches};
 use cli::Cli;
 use colored::Colorize;
 use fix::Safety;
 use report::{RunInfo, State};
-use std::collections::{BTreeMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 use suppress::Suppressions;
-use walk::{Kind, key, key_within};
+use walk::{key, key_within};
 
 fn main() -> ExitCode {
     let matches = Cli::command().get_matches();
@@ -56,6 +59,7 @@ fn setup_color(cli: &Cli) {
 struct Scope {
     files: HashSet<String>,
     dirs: Vec<String>,
+    known: RefCell<HashMap<PathBuf, bool>>,
 }
 
 impl Scope {
@@ -63,10 +67,20 @@ impl Scope {
         Scope {
             files: files.iter().map(|f| key(f)).collect(),
             dirs: dirs.iter().map(|d| key(d)).collect(),
+            known: RefCell::default(),
         }
     }
 
     fn contains(&self, p: &Path) -> bool {
+        if let Some(&known) = self.known.borrow().get(p) {
+            return known;
+        }
+        let inside = self.resolve(p);
+        self.known.borrow_mut().insert(p.to_path_buf(), inside);
+        inside
+    }
+
+    fn resolve(&self, p: &Path) -> bool {
         let k = key(p);
         self.files.contains(&k) || self.dirs.iter().any(|d| key_within(&k, d))
     }
@@ -142,7 +156,7 @@ fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
         }
         staged_root = Some(root.clone());
         index_roots = vec![root];
-        scope = Some(Scope { files, dirs: Vec::new() });
+        scope = Some(Scope { files, dirs: Vec::new(), known: RefCell::default() });
     }
 
     let t = Instant::now();
@@ -153,29 +167,8 @@ fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
     let t_walk = t.elapsed();
 
     let t = Instant::now();
-    let mut project = Project::default();
-    for (path, kind) in &files {
-        let src = match std::fs::read_to_string(path) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("tidy: warning: skipping {}: {e}", walk::rel(path));
-                continue;
-            }
-        };
-        match *kind {
-            Kind::Style(syntax) => {
-                project.rules.extend(css::parse(&src, path, 1, syntax));
-                project.styles.insert(path.clone(), src);
-            }
-            Kind::Markup(mk) => {
-                let m = markup::extract_with(path, src, mk, cli.sx_spacing);
-                for b in &m.blocks {
-                    project.rules.extend(b.rules.iter().cloned());
-                }
-                project.markups.push(m);
-            }
-        }
-    }
+    let loading = load::Options { sx_spacing: cli.sx_spacing, include_generated: cli.include_generated };
+    let (mut project, skipped) = load::load(&files, &loading);
     let t_parse = t.elapsed();
 
     let t = Instant::now();
@@ -275,7 +268,8 @@ fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
     let t_fix = t.elapsed();
 
     let info = RunInfo {
-        files: files.len(),
+        files: files.len() - skipped,
+        skipped,
         ignored,
         baselined,
         dry: cli.dry,
