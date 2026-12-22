@@ -196,6 +196,7 @@ A comment in any syntax the file supports silences findings:
 - Follow it with categories or `category/sub` names to limit it; with no names
   it covers every check. Text after `--` is a free-form reason.
 - A finding with several locations is hidden when any one of them is covered.
+  For `move/inline`, only the covered uses are left out.
   The class that a `use` finding points to is not one of its locations: put the
   comment at the inline style.
 - `/* */`, `//`, `<!-- -->`, `{/* */}`, `<%# %>`, `{# #}` and `{{! }}` work.
@@ -217,8 +218,9 @@ git add tidy-baseline.json
 - Findings are matched by check, file and content, not by line number, so
   moving code does not bring them back. A second copy of a recorded issue in the
   same file, or one more copy of a duplicated rule, is new.
-- `--baseline` replaces the file with the findings of that run: category flags,
-  `disable` and path arguments narrow what is recorded.
+- `--baseline` replaces the file and always records the whole project, so it
+  cannot be combined with paths, `--staged`, `-d`, `-u` or `-m`. Checks turned off
+  with `disable` are not recorded.
 - A baseline that cannot be read exits with `2`.
 
 ## What it flags

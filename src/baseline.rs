@@ -63,6 +63,10 @@ impl<'a> Describer<'a> {
             (Category::Duplicate, "conflict", _) => {
                 finding.summary.split(';').next().unwrap_or_default().to_string()
             }
+            (Category::Move, "inline", _) => {
+                let text = finding.summary.split(" matches no existing class").next().unwrap_or_default();
+                text[text.find('{').unwrap_or(0)..].to_string()
+            }
             (Category::Move, "style-block", _) => "<style> block".to_string(),
             _ => without_positions(finding),
         };

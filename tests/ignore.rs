@@ -19,6 +19,18 @@ fn ignored_findings_are_not_reported_counted_or_fixed() {
 }
 
 #[test]
+fn ignoring_one_repeated_style_keeps_the_other_uses() {
+    let style = "<p style=\"top: 3px\">x</p>\n";
+    let site = repo(
+        "ignore-group",
+        &[("a.html", &format!("<!-- tidy-ignore-file -->\n{style}{style}")), ("b.html", style), ("c.html", style)],
+    );
+    let (_, out, _) = site.tidy(&["-n", "-a"]);
+    assert!(out.contains("b.html:1,c.html:1") && !out.contains("a.html"), "{out}");
+    assert!(out.contains("2 uses in 2 files") && out.contains("ignored=1"), "{out}");
+}
+
+#[test]
 fn staged_honours_comments_in_unstaged_files() {
     let css = "/* tidy-ignore-next-line */\n.a { x: 1; y: 2 }\n";
     let site = repo("ignore-staged", &[("s.css", css)]);

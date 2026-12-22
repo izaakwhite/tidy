@@ -9,6 +9,7 @@ use crate::cli::{Cli, DUP_SUBS, MOVE_SUBS, USE_SUBS};
 use crate::css::{Decl, Rule};
 use crate::fix::Fix;
 use crate::markup::Markup;
+use crate::suppress::Suppressions;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -99,6 +100,7 @@ pub struct Project {
     pub rules: Vec<Rule>,
     pub markups: Vec<Markup>,
     pub styles: HashMap<PathBuf, String>,
+    pub suppressions: Suppressions,
 }
 
 impl Project {
@@ -259,7 +261,11 @@ pub fn run(project: &Project, opts: &Options, sel: &Selection) -> Vec<Finding> {
                 }
             }
         }
-        out.extend(move_::inline_findings(unmatched, opts.single_use));
+        let (ignored, active): (Vec<_>, Vec<_>) = unmatched
+            .into_iter()
+            .partition(|(m, style)| project.suppressions.hides(&m.path, style.line, Move, "inline"));
+        out.extend(move_::inline_findings(active, opts.single_use));
+        out.extend(move_::inline_findings(ignored, opts.single_use));
     }
     if sel.enabled(Move, "important") {
         out.extend(important::fights(project));

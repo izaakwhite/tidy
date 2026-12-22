@@ -1,5 +1,5 @@
 use crate::check_name::CheckName;
-use crate::checks::{Finding, Project};
+use crate::checks::{Category, Finding, Project};
 use crate::walk::rel;
 use regex::Regex;
 use std::collections::HashMap;
@@ -83,8 +83,8 @@ fn checks(path: &Path, directive: &Directive) -> Vec<Option<CheckName>> {
         .collect()
 }
 
-fn matches(rules: &[Option<CheckName>], finding: &Finding) -> bool {
-    rules.iter().any(|r| r.is_none_or(|c| c.covers(finding.category, finding.sub)))
+fn matches(rules: &[Option<CheckName>], category: Category, sub: &str) -> bool {
+    rules.iter().any(|r| r.is_none_or(|c| c.covers(category, sub)))
 }
 
 impl Suppressions {
@@ -112,12 +112,15 @@ impl Suppressions {
         }
     }
 
-    pub fn covers(&self, finding: &Finding) -> bool {
-        finding.locations.iter().any(|l| {
-            self.0.get(&l.file).is_some_and(|rules| {
-                matches(&rules.whole, finding) || rules.lines.get(&l.line).is_some_and(|r| matches(r, finding))
-            })
+    pub fn hides(&self, file: &Path, line: usize, category: Category, sub: &str) -> bool {
+        self.0.get(file).is_some_and(|rules| {
+            matches(&rules.whole, category, sub)
+                || rules.lines.get(&line).is_some_and(|r| matches(r, category, sub))
         })
+    }
+
+    pub fn covers(&self, finding: &Finding) -> bool {
+        finding.locations.iter().any(|l| self.hides(&l.file, l.line, finding.category, finding.sub))
     }
 }
 

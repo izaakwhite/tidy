@@ -95,6 +95,9 @@ fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
     let known = if cli.baseline { None } else { baseline::load(&baseline_file)? };
     let excluder = config.as_ref().map(config::Config::excluder).transpose()?;
     let disabled = config.map(|c| c.disable).unwrap_or_default();
+    if cli.baseline {
+        cli.paths = vec![home.clone()];
+    }
     let cli = &*cli;
 
     let mut file_args = Vec::new();
@@ -182,12 +185,12 @@ fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
         tw_prefix: cli.tw_prefix.clone().unwrap_or_default(),
         single_use: cli.single_use,
     };
-    let suppressions = Suppressions::collect(&project);
+    project.suppressions = Suppressions::collect(&project);
     let reported = |f: &Finding| f.locations.iter().any(|l| in_scope(&scope, &l.file));
     let (ignored, mut findings): (Vec<Finding>, Vec<Finding>) =
         checks::run(&project, &opts, &Selection::from_cli(cli).disabling(disabled))
             .into_iter()
-            .partition(|f| suppressions.covers(f));
+            .partition(|f| project.suppressions.covers(f));
     let ignored = ignored.iter().filter(|f| reported(f)).count();
     if cli.baseline {
         findings.retain(reported);

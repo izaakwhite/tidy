@@ -65,6 +65,32 @@ fn staged_matches_like_a_full_run() {
 }
 
 #[test]
+fn removing_a_repeated_use_stays_baselined_and_adding_one_is_new() {
+    let style = "<p style=\"top: 3px\">x</p>\n";
+    let site = repo("base-group", &[("a.html", &style.repeat(3))]);
+    assert_eq!(site.tidy(&["--baseline"]).0, 0);
+    let run = |uses: usize| {
+        site.write("a.html", &style.repeat(uses));
+        site.tidy(&["-n", "-a", "-S"]).0
+    };
+    assert_eq!([run(2), run(3), run(4)], [0, 0, 1]);
+}
+
+#[test]
+fn a_baseline_always_covers_the_whole_project() {
+    let site = baselined("base-whole");
+    let first = site.read("tidy-baseline.json");
+    for partial in ["src", "-m", "-d=props"] {
+        assert_eq!(site.tidy(&["--baseline", partial]).0, 2, "{partial}");
+    }
+    site.git_in("src", &["status"]);
+    site.write("top.html", "<i class=\"b b\"></i>");
+    assert_eq!(site.tidy_in("src", &["--baseline"]).0, 0);
+    let second = site.read("tidy-baseline.json");
+    assert!(second != first && second.contains("top.html") && second.contains("src/i.html"), "{second}");
+}
+
+#[test]
 fn baseline_sits_next_to_the_config() {
     let site = repo("base-config", &[("web/tidy.toml", "strict = true\n"), ("web/i.html", HTML)]);
     let (code, out, _) = site.tidy_in("web", &["--baseline"]);
