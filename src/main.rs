@@ -9,6 +9,7 @@ mod fix;
 mod git;
 mod markup;
 mod report;
+mod suppress;
 mod tailwind;
 mod theme;
 mod update;
@@ -25,6 +26,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
+use suppress::Suppressions;
 use walk::{Kind, key, key_within};
 
 fn main() -> ExitCode {
@@ -173,10 +175,14 @@ fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
         min_decls: cli.min_decls.max(1),
         tw_prefix: cli.tw_prefix.clone().unwrap_or_default(),
     };
-    let findings: Vec<Finding> = checks::run(&project, &opts, &Selection::from_cli(cli).disabling(disabled))
-        .into_iter()
-        .filter(|f| f.locations.iter().any(|l| in_scope(&scope, &l.file)))
-        .collect();
+    let suppressions = Suppressions::collect(&project);
+    let reported = |f: &Finding| f.locations.iter().any(|l| in_scope(&scope, &l.file));
+    let (ignored, findings): (Vec<Finding>, Vec<Finding>) =
+        checks::run(&project, &opts, &Selection::from_cli(cli).disabling(disabled))
+            .into_iter()
+            .partition(|f| suppressions.covers(f));
+    let ignored = ignored.iter().filter(|f| reported(f)).count();
+    let findings: Vec<Finding> = findings.into_iter().filter(reported).collect();
     let t_checks = t.elapsed();
 
     let t = Instant::now();
@@ -246,6 +252,7 @@ fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
 
     let info = RunInfo {
         files: files.len(),
+        ignored,
         dry: cli.dry,
         unsafe_fixes: cli.unsafe_fixes,
         restaged: restaged_files,

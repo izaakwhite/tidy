@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Default)]
 pub struct RunInfo {
     pub files: usize,
+    pub ignored: usize,
     pub dry: bool,
     pub unsafe_fixes: bool,
     pub restaged: usize,
@@ -81,6 +82,14 @@ fn fix_hint(info: &RunInfo) -> &'static str {
     if info.dry { "run tidy without --dry" } else { "skipped this run, see NOTE lines" }
 }
 
+fn hidden(info: &RunInfo) -> Vec<(&'static str, usize)> {
+    [("ignored", info.ignored)].into_iter().filter(|(_, n)| *n > 0).collect()
+}
+
+fn hidden_fields(info: &RunInfo) -> String {
+    hidden(info).iter().map(|(name, n)| format!(" {name}={n}")).collect()
+}
+
 fn phases_with_report(info: &RunInfo, report: Duration) -> Option<Vec<(&'static str, Duration)>> {
     info.phases.as_ref().map(|p| {
         let mut p = p.clone();
@@ -141,17 +150,18 @@ pub fn agent(findings: &[Finding], states: &[State], info: &RunInfo, brief: bool
         let _ = writeln!(out, "timing {}", parts.join(" "));
     }
     if findings.is_empty() {
-        let _ = writeln!(out, "SUMMARY clean files={} time_ms={}", info.files, ms(info.elapsed));
+        let _ = writeln!(out, "SUMMARY clean files={}{} time_ms={}", info.files, hidden_fields(info), ms(info.elapsed));
     } else {
         let _ = writeln!(
             out,
-            "SUMMARY errors={} warnings={} files={} fixable={} suggested={} applied={} time_ms={}",
+            "SUMMARY errors={} warnings={} files={} fixable={} suggested={} applied={}{} time_ms={}",
             t.errors,
             t.warnings,
             info.files,
             t.fixable,
             t.suggested,
             t.applied,
+            hidden_fields(info),
             ms(info.elapsed)
         );
     }
@@ -196,7 +206,9 @@ pub fn human(findings: &[Finding], states: &[State], info: &RunInfo, view: View,
     let mut out = String::new();
     if findings.is_empty() {
         let mut t = new_table();
-        let mut text = format!("No reuse issues · {} · {}", plural(info.files, "file", "files"), format_duration(info.elapsed))
+        let counts: String = hidden(info).iter().map(|(name, n)| format!("{n} {name} · ")).collect();
+        let files = plural(info.files, "file", "files");
+        let mut text = format!("No reuse issues · {files} · {counts}{}", format_duration(info.elapsed))
             .green()
             .bold()
             .to_string();
@@ -349,6 +361,10 @@ fn summary_box(findings: &[Finding], states: &[State], info: &RunInfo, phases: O
         .join(&dot),
         false,
     ));
+    for (name, n) in hidden(info) {
+        let label = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
+        lines.push(row(&label, plural(n, "finding", "findings").dimmed(), false));
+    }
     let kind = if info.unsafe_fixes { "" } else { " safe" };
     let mut fixes = Vec::new();
     if info.dry {
@@ -456,6 +472,19 @@ mod tests {
         let out = agent(&[], &[], &i, false);
         assert!(out.starts_with("timing walk=2.0ms parse=3.0ms report="), "{out}");
         assert!(out.ends_with("SUMMARY clean files=2 time_ms=42.3\n"));
+    }
+
+    #[test]
+    fn hidden_counts_show_only_above_zero() {
+        let (f, s) = sample();
+        let src = Sources::default();
+        assert!(!agent(&f, &s, &info(), false).contains("ignored"));
+        assert!(!human(&f, &s, &info(), View::Brief, &src).contains("Ignored"));
+        let i = RunInfo { ignored: 2, ..info() };
+        assert!(agent(&f, &s, &i, false).contains(" applied=0 ignored=2 time_ms="));
+        assert!(human(&f, &s, &i, View::Brief, &src).contains("Ignored      2 findings"));
+        assert_eq!(agent(&[], &[], &i, false), "SUMMARY clean files=2 ignored=2 time_ms=42.3\n");
+        assert!(human(&[], &[], &i, View::Boxes, &src).contains("2 files · 2 ignored · 42.3 ms"));
     }
 
     #[test]

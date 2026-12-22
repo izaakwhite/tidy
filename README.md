@@ -176,6 +176,30 @@ disable = ["duplicate/partial", "move"]
 - `strict` and `unsafe-fixes` set to `true` cannot be switched off by a flag.
 - Unknown keys, unknown check names and out-of-range values exit with `2`.
 
+## Ignoring findings
+
+A comment in any syntax the file supports silences findings:
+
+```css
+/* tidy-ignore-next-line duplicate/blocks */
+.legacy-alert { color: red; margin: 0 }
+```
+
+```html
+<!-- tidy-ignore-file move -->
+```
+
+- `tidy-ignore-next-line` covers findings on the line after the comment,
+  `tidy-ignore-file` covers the whole file.
+- Follow it with categories or `category/sub` names to limit it; with no names
+  it covers every check. Text after `--` is a free-form reason.
+- A finding with several locations is hidden when any one of them is covered.
+  The class that a `use` finding points to is not one of its locations: put the
+  comment at the inline style.
+- `/* */`, `//`, `<!-- -->`, `{/* */}`, `<%# %>`, `{# #}` and `{{! }}` work.
+- Ignored findings are not reported, counted or fixed. The summary shows how
+  many were ignored.
+
 ## What it flags
 
 | Category / sub | Severity | Fix | Example |
