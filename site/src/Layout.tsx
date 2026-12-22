@@ -10,7 +10,7 @@ export function Header({ page }: { page: Page }) {
   return (
     <header className="bg-pink text-ink">
       <div className="shell flex items-baseline justify-between py-5">
-        <a href="/tidy/" aria-current={current("home")} className="border-b-3 border-current font-mono text-lead leading-tight font-bold">
+        <a href="/tidy/" aria-current={current("home")} className="relative pb-[3px] font-mono text-lead leading-tight font-bold after:absolute after:right-0 after:bottom-0 after:h-[3px] after:w-screen after:bg-current">
           tidy
         </a>
         <nav className="flex gap-6 font-medium">
