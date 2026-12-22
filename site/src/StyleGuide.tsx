@@ -7,7 +7,8 @@ const colors = [
   { name: "ink", swatch: "bg-ink", use: "Text on pink, and the code panels." },
   { name: "page", swatch: "bg-page", use: "Behind everything else. Switches with dark mode." },
   { name: "line", swatch: "bg-line", use: "Rules between rows." },
-  { name: "flag", swatch: "bg-flag", use: "The flagged word in the headline and its carets, on pink only. Never red on pink." },
+  { name: "flag", swatch: "bg-flag", use: "The flagged word in the headline. Never red on pink." },
+  { name: "paint", swatch: "bg-paint", use: "The brush streak behind the flagged word." },
   { name: "lift", swatch: "bg-lift", use: "The solid shadow under the demo panels." },
   { name: "duplicate", swatch: "bg-duplicate", use: "Duplicate findings." },
   { name: "use", swatch: "bg-use", use: "Should-use findings." },
@@ -24,7 +25,7 @@ const type = [
 
 const rules = [
   "Corners are square. No gradients or icons.",
-  "Carets point at the thing being talked about, as they do in tidy's own output. Use them once per page outside code.",
+  "Carets point at the thing being talked about, as they do in tidy's own output. Use them only in code and output.",
   "Color carries meaning. Red, pink and blue-green name a kind of finding and are not used as decoration.",
   "Code in the demo panels uses VS Code's dark theme colors, and nothing else does.",
   "Rows and rules, not cards. The two demo panels are the exception: they have a border and a solid shadow, and lift when you point at them.",
