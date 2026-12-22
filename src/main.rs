@@ -1,19 +1,23 @@
+mod baseline;
+mod check_name;
 mod checks;
 mod class_value;
 mod cli;
+mod config;
 mod css;
 mod diag;
 mod fix;
 mod git;
 mod markup;
 mod report;
+mod suppress;
 mod tailwind;
 mod theme;
 mod update;
 mod walk;
 
 use checks::{Finding, Options, Project, Selection};
-use clap::Parser;
+use clap::{ArgMatches, CommandFactory, FromArgMatches};
 use cli::Cli;
 use colored::Colorize;
 use fix::Safety;
@@ -23,11 +27,13 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
+use suppress::Suppressions;
 use walk::{Kind, key, key_within};
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match run(&cli) {
+    let matches = Cli::command().get_matches();
+    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    match run(&mut cli, &matches) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("tidy: error: {e}");
@@ -70,7 +76,7 @@ fn in_scope(scope: &Option<Scope>, p: &Path) -> bool {
     scope.as_ref().is_none_or(|s| s.contains(p))
 }
 
-fn run(cli: &Cli) -> Result<ExitCode, String> {
+fn run(cli: &mut Cli, matches: &ArgMatches) -> Result<ExitCode, String> {
     setup_color(cli);
     if cli.update {
         update::run(cli.dry)?;
@@ -78,6 +84,18 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
     }
     let started = Instant::now();
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let config = config::discover(&cwd)?;
+    if let Some(config) = &config {
+        config.apply(cli, matches);
+    }
+    let repo_root = config::repo_root(&cwd);
+    let home = config.as_ref().map(|c| c.dir.clone()).or_else(|| repo_root.clone()).unwrap_or_else(|| cwd.clone());
+    let fingerprint_root = repo_root.unwrap_or_else(|| home.clone());
+    let baseline_file = home.join(baseline::FILE_NAME);
+    let known = if cli.baseline { None } else { baseline::load(&baseline_file)? };
+    let excluder = config.as_ref().map(config::Config::excluder).transpose()?;
+    let disabled = config.map(|c| c.disable).unwrap_or_default();
+    let cli = &*cli;
 
     let mut file_args = Vec::new();
     let mut dir_args = Vec::new();
@@ -125,7 +143,10 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
     }
 
     let t = Instant::now();
-    let files = walk::walk(&index_roots, &cli.exclude)?;
+    let mut files = walk::walk(&index_roots, &cli.exclude)?;
+    if let Some(excluder) = &excluder {
+        files.retain(|(path, _)| !excluder.excludes(path));
+    }
     let t_walk = t.elapsed();
 
     let t = Instant::now();
@@ -161,10 +182,28 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
         tw_prefix: cli.tw_prefix.clone().unwrap_or_default(),
         single_use: cli.single_use,
     };
-    let findings: Vec<Finding> = checks::run(&project, &opts, &Selection::from_cli(cli))
-        .into_iter()
-        .filter(|f| f.locations.iter().any(|l| in_scope(&scope, &l.file)))
-        .collect();
+    let suppressions = Suppressions::collect(&project);
+    let reported = |f: &Finding| f.locations.iter().any(|l| in_scope(&scope, &l.file));
+    let (ignored, mut findings): (Vec<Finding>, Vec<Finding>) =
+        checks::run(&project, &opts, &Selection::from_cli(cli).disabling(disabled))
+            .into_iter()
+            .partition(|f| suppressions.covers(f));
+    let ignored = ignored.iter().filter(|f| reported(f)).count();
+    if cli.baseline {
+        findings.retain(reported);
+        baseline::write(&baseline_file, &findings, &project, &fingerprint_root)?;
+        if !cli.quiet {
+            println!("wrote {} findings to {}", findings.len(), walk::rel(&baseline_file));
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut baselined = 0;
+    if let Some(known) = &known {
+        let (old, new) = known.split(findings, &project, &fingerprint_root);
+        baselined = old.iter().filter(|f| reported(f)).count();
+        findings = new;
+    }
+    findings.retain(reported);
     let t_checks = t.elapsed();
 
     let t = Instant::now();
@@ -234,6 +273,8 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
 
     let info = RunInfo {
         files: files.len(),
+        ignored,
+        baselined,
         dry: cli.dry,
         unsafe_fixes: cli.unsafe_fixes,
         restaged: restaged_files,

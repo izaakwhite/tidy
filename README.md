@@ -124,6 +124,7 @@ Without `-n`, `tidy` reports and applies safe fixes.
 | `-e <GLOB>` | `--exclude` | Skip paths (gitignore syntax, repeatable) |
 | | `--tw-prefix <P>` | Tailwind class prefix for `duplicate/conflict` (`tw-`, or `tw:` for v4) |
 | `-s` | `--staged` | Pre-commit mode: report findings in staged files, fix and re-stage them |
+| | `--baseline` | Record current findings, then report only new ones, see [Baseline](#baseline) |
 | `-U` | `--unsafe-fixes` | Also apply suggested fixes (`use/exact`), see [Fix safety](#fix-safety) |
 | `-S` | `--strict` | Warnings fail the run too |
 | `-q` | `--quiet` | Print nothing when clean |
@@ -150,6 +151,75 @@ tidy -nq                     # report only, silent when clean
 
 `.gitignore` is respected, and `node_modules`, `dist`, `build`, `target` and
 `.git` are always skipped.
+
+## Config file
+
+Put shared settings in `tidy.toml`. It is looked for in the current directory
+and then in each parent, up to the git root. Every key is optional:
+
+```toml
+exclude = ["vendor/**", "*.min.css"]
+threshold = 0.8
+min-decls = 3
+sx-spacing = 4
+tw-prefix = "tw-"
+strict = true
+unsafe-fixes = false
+disable = ["duplicate/partial", "move"]
+```
+
+- A flag given on the command line wins over the file. `exclude` is added to
+  any `-e`.
+- `exclude` globs are relative to the directory holding `tidy.toml`.
+- `disable` takes a category or `category/sub`. Naming a check on the command
+  line runs it anyway: `-d=partial` overrides `duplicate/partial` and
+  `duplicate`, and `-m` overrides `move`. A bare `-d` still honours a disabled
+  `duplicate/partial`.
+- `strict` and `unsafe-fixes` set to `true` cannot be switched off by a flag.
+- Unknown keys, unknown check names and out-of-range values exit with `2`.
+
+## Ignoring findings
+
+A comment in any syntax the file supports silences findings:
+
+```css
+/* tidy-ignore-next-line duplicate/blocks */
+.legacy-alert { color: red; margin: 0 }
+```
+
+```html
+<!-- tidy-ignore-file move -->
+```
+
+- `tidy-ignore-next-line` covers findings on the line after the comment,
+  `tidy-ignore-file` covers the whole file.
+- Follow it with categories or `category/sub` names to limit it; with no names
+  it covers every check. Text after `--` is a free-form reason.
+- A finding with several locations is hidden when any one of them is covered.
+  The class that a `use` finding points to is not one of its locations: put the
+  comment at the inline style.
+- `/* */`, `//`, `<!-- -->`, `{/* */}`, `<%# %>`, `{# #}` and `{{! }}` work.
+- Ignored findings are not reported, counted or fixed. The summary shows how
+  many were ignored.
+
+## Baseline
+
+To adopt tidy on a project that already has findings:
+
+```sh
+tidy --baseline                 # writes tidy-baseline.json, fixes nothing
+git add tidy-baseline.json
+```
+
+- The file sits next to `tidy.toml`, or else at the git root.
+- Later runs, `--staged` included, hide the recorded findings. They do not fail
+  the run and are not auto-fixed. The summary shows how many were hidden.
+- Findings are matched by check, file and content, not by line number, so
+  moving code does not bring them back. A second copy of a recorded issue in the
+  same file, or one more copy of a duplicated rule, is new.
+- `--baseline` replaces the file with the findings of that run: category flags,
+  `disable` and path arguments narrow what is recorded.
+- A baseline that cannot be read exits with `2`.
 
 ## What it flags
 

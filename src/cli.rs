@@ -50,6 +50,7 @@ const AFTER_HELP: &str = "\
   tidy -nb                      counts only: the summary box, no per-finding boxes
   tidy -na                      one plain line per finding with a concrete fix, for AI agents
   tidy -ab                      SUMMARY line + `count category/sub=N` lines
+  tidy --baseline               accept today's findings; report only new ones from now on
   tidy --update                 update tidy to the latest GitHub release (-n: only check)
 
 \x1b[1mAGENT FORMAT\x1b[0m (-a/--agent: no colour, no tables, sorted by file then line)
@@ -127,6 +128,9 @@ pub struct Cli {
 
     #[arg(short = 's', long, help = "Pre-commit mode: only report findings that touch files staged in git; safe fixes are applied and the fixed files re-staged")]
     pub staged: bool,
+
+    #[arg(long, conflicts_with_all = ["staged", "update"], help = "Record current findings in tidy-baseline.json so later runs report only new ones; applies no fixes")]
+    pub baseline: bool,
 
     #[arg(long, hide = true, help = "Accepted for compatibility; --staged now applies safe fixes by itself")]
     pub fix: bool,
