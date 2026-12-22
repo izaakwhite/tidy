@@ -41,9 +41,9 @@ Paths are relative to `fixtures/bad-site/`.
 | 32 | use/partial (superset) | src/components/Hero.tsx | 7 | `.center-text` props (reordered) plus `fontSize: '18px'` |
 | 33 | use/partial (subset) | index.html | 22 | `background`, `border` and `padding` only: `.alert-box`/`.notice-panel`/`.old-alert` minus `border-radius` |
 | 34 | use/partial (subset) | src/components/Hero.tsx | 10 | `display:flex; flex-direction:column; align-items:center`: `.hero-box` (components.css:64) minus `gap` |
-| 35 | move/inline | index.html | 23 | `style="margin-top: 37px; opacity: 0.85"` matches no class |
-| 36 | move/inline | src/components/Header.tsx | 5 | `style={{ zIndex: 50, backdropFilter: 'blur(4px)' }}` matches nothing (numeric JSX value) |
-| 37 | move/inline | src/components/Pricing.tsx | 15 | `style={{ fontStyle: 'italic', marginLeft: '3px' }}` matches nothing |
+| 35 | move/inline (`--single-use` only) | index.html | 23 | `style="margin-top: 37px; opacity: 0.85"` matches no class |
+| 36 | move/inline (`--single-use` only) | src/components/Header.tsx | 5 | `style={{ zIndex: 50, backdropFilter: 'blur(4px)' }}` matches nothing (numeric JSX value) |
+| 37 | move/inline (`--single-use` only) | src/components/Pricing.tsx | 15 | `style={{ fontStyle: 'italic', marginLeft: '3px' }}` matches nothing |
 | 38 | move/inline: SKIP (dynamic) | src/components/Card.tsx | 13 | `style={{ width: \`${progress}%\` }}` uses a template literal, so it should be skipped or marked dynamic and not flagged |
 | 39 | move/style-block | index.html | 7-14 | `<style>` block in the HTML head (`.announcement`). It contains a commented-out `.card` that must be ignored |
 
@@ -80,7 +80,7 @@ Paths are relative to `fixtures/bad-site/`.
 | duplicate/partial | 2 strong + 1 weak/optional |
 | use/exact | 5 |
 | use/partial | 4 (2 superset, 2 subset) |
-| move/inline | 3 flagged + 1 dynamic skip |
+| move/inline | 0 by default (3 with `--single-use`) + 1 dynamic skip |
 | move/style-block | 1 |
 | clean/should-not-flag | 17 entries |
 
@@ -94,7 +94,7 @@ MUI `sx={{ ... }}` objects in `src/components/SxPanel.tsx`, translated with the 
 | S2 | use/exact | src/components/SxPanel.tsx | 7 | `sx={{ display: 'flex', gap: 1 }}`: `gap: 1` is 8px, so it equals `.flex-row` (legacy.css:39) |
 | S3 | use/partial (superset) | src/components/SxPanel.tsx | 10 | `sx={{ color: '#6B7280', fontSize: 14, fontWeight: 500 }}`: `.muted` plus `font-weight: 500` (`fontSize: 14` is 14px) |
 | S4 | use/exact | src/components/SxPanel.tsx | 11 | `sx={{ p: 2 }}` is `padding: 16px`, equal to `.pad-2` (sx.css:3) |
-| S5 | move/inline | src/components/SxPanel.tsx | 12 | `sx={{ mt: 3, mx: 'auto', maxWidth: 0.5 }}` is `margin-top: 24px; margin-left: auto; margin-right: auto; max-width: 50%`, matches nothing |
+| S5 | move/inline (`--single-use` only) | src/components/SxPanel.tsx | 12 | `sx={{ mt: 3, mx: 'auto', maxWidth: 0.5 }}` is `margin-top: 24px; margin-left: auto; margin-right: auto; max-width: 50%`, matches nothing |
 | S6 | SKIP (dynamic) | src/components/SxPanel.tsx | 13 | `sx={{ color: 'text.secondary', p: { xs: 1, md: 2 } }}`: palette token and responsive value, the whole sx is skipped |
 | S7 | SKIP (dynamic) | src/components/SxPanel.tsx | 14 | `sx={{ bgcolor: active ? '#fff' : '#000' }}`: expression value, skipped |
 | S8 | use/exact (nested ignored) | src/components/SxPanel.tsx | 15 | `sx={{ textAlign: 'right', '&:hover': { ... } }}`: the `&:hover` entry is ignored, `text-align: right` equals `.text-right` (legacy.css:44); the message says "nested selectors ignored" |
@@ -107,7 +107,7 @@ sx findings are report-only: none of them has a fix, even with `-U`.
 |----------|-----------------|
 | use/exact | 4 (S1, S2, S4, S8) |
 | use/partial | 1 (S3) |
-| move/inline | 1 (S5) + 2 dynamic skips |
+| move/inline | 0 by default (1 with `--single-use`: S5) + 2 dynamic skips |
 
 ## style fights / !important (StyleFight.tsx, fight.css)
 
@@ -121,7 +121,7 @@ sx findings are report-only: none of them has a fix, even with `-U`.
 | I4 | move/important (:hover, lower confidence) | src/components/StyleFight.tsx:12 + src/styles/fight.css:17 | 12 / 17 | `.fight-link:hover { text-decoration: underline !important }` vs inline `textDecoration: 'none'` on a multi-line `<a>` tag; reported "only while :hover" |
 | I5 | move/important (inline !important) | src/components/StyleFight.tsx:16 + src/styles/fight.css:21 | 16 / 21 | inline `color: '#0f766e !important'` beats `.fight-note { color: #334155 }` |
 | I6 | move/important (rule-only) | src/styles/fight.css:26 + src/components/StyleFight.tsx:17 | 26 / 17 | `.fight-banner { background: #fef3c7 !important }` beats inline `background` on an element that gets `fight-banner` through `className={cx(...)}`. Reported at the rule first |
-| I7 | move/inline (side effect) | src/components/StyleFight.tsx | 6, 7, 8, 12, 16, 17, 20, 22 | Every literal inline style in StyleFight.tsx matches no class, so each is also a `move/inline` (8 findings) |
+| I7 | move/inline (side effect, `--single-use` only) | src/components/StyleFight.tsx | 6, 7, 8, 12, 16, 17, 20, 22 | Every literal inline style in StyleFight.tsx matches no class, so each is also a `move/inline` (8 findings); all differ, so none by default |
 
 | # | Category | File | Line | Description |
 |---|----------|------|------|-------------|
@@ -129,7 +129,7 @@ sx findings are report-only: none of them has a fix, even with `-U`.
 | IC2 | clean/should-not-flag (important) | src/components/StyleFight.tsx:21 + src/styles/fight.css:36 | 21 / 36 | `.u-hidden { display: none !important }`: an `!important` utility with no inline style |
 | IC3 | clean/should-not-flag (important) | src/components/StyleFight.tsx | 22 | Inline `color` on a `<p>` with no class; `.fight-title`'s `!important` color does not apply |
 
-Counts with these files: move/important 6, move/inline +8. Every other count is unchanged by this section.
+Counts with these files: move/important 6, move/inline +0 by default (+8 with `--single-use`). Every other count is unchanged by this section.
 
 ## class conflicts (ConflictBadge.tsx)
 
@@ -153,3 +153,13 @@ Classes on one element that set the same thing (`duplicate/conflict`). The style
 The other fixture files have no class conflicts. The duplicate `p-4` / `grid-cols-3` / `text-gray-600` tokens are `duplicate/classes`, and `btn btn-primary` is a modifier pair.
 
 Count: duplicate/conflict 7 (4 errors, 3 warnings). All other counts are unchanged.
+
+## repeated styles (Repeated.tsx)
+
+`move/inline` reports a style that matches no class only when the same declarations are used at least twice. Paths are relative to `fixtures/bad-site/`.
+
+| # | Category | File | Line | Description |
+|---|----------|------|------|-------------|
+| R1 | move/inline | src/components/Repeated.tsx | 6, 7, 8 | Two `style={{ ... }}` (in different order) and one `sx={{ ... }}` with `letter-spacing: 0.2em; text-transform: uppercase`: one finding with 3 locations |
+
+Count: move/inline 1 by default, 13 with `--single-use` (the 12 single-use styles above plus R1).

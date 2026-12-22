@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn selected_by_move_flag() {
         let p = project(&[("f.css", ".t { color: red !important }")], &[("c.tsx", "<p className=\"t\" style={{ color: 'blue' }}/>")]);
-        let mut all = subs(&run_all(&p));
+        let mut all = subs(&run_single_use(&p));
         all.sort();
         assert_eq!(all, vec!["move/important", "move/inline"]);
         let sel = crate::checks::Selection::from_cli(&<crate::cli::Cli as clap::Parser>::parse_from(["tidy", "-m=important"]));

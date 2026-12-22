@@ -14,6 +14,8 @@ pub const MAX_WIDTH: usize = 120;
 const MIN_WIDTH: usize = 40;
 const CONTEXT: usize = 2;
 const MAX_SNIPPETS: usize = 3;
+const MAX_PER_SNIPPET: usize = 4;
+const MAX_LISTED: usize = 8;
 const MAX_SPAN_LINES: usize = 4;
 const TAB: usize = 4;
 
@@ -406,6 +408,14 @@ fn snippet(g: &Group, sources: &Sources, width: usize, col: Color) -> Vec<String
     out
 }
 
+fn more_locations(rest: &[&Location]) -> String {
+    let listed: Vec<String> = rest.iter().take(MAX_LISTED).map(|l| loc_ref(l)).collect();
+    let unlisted = rest.len() - listed.len();
+    let tail = if unlisted > 0 { format!(" and {unlisted} more") } else { String::new() };
+    let plural = if rest.len() == 1 { "" } else { "s" };
+    format!("… +{} more location{plural}: {}{tail}", rest.len(), listed.join(", "))
+}
+
 pub fn render(f: &Finding, state: State, sources: &Sources, width: usize) -> String {
     let width = width.max(MIN_WIDTH);
     let inner = width - 4;
@@ -424,17 +434,18 @@ pub fn render(f: &Finding, state: State, sources: &Sources, width: usize) -> Str
         first = false;
     };
     let locs: Vec<&Location> = f.locations.iter().collect();
-    let groups = group(&locs, sources);
+    let mut groups = group(&locs, sources);
+    let mut rest: Vec<&Location> = Vec::new();
+    for (i, g) in groups.iter_mut().enumerate() {
+        let keep = if i < MAX_SNIPPETS { MAX_PER_SNIPPET.min(g.locs.len()) } else { 0 };
+        rest.extend(g.locs.drain(keep..));
+    }
     for g in groups.iter().take(MAX_SNIPPETS) {
         sep(&mut body);
         body.extend(snippet(g, sources, inner, col));
     }
-    if groups.len() > MAX_SNIPPETS {
-        let rest: Vec<String> =
-            groups[MAX_SNIPPETS..].iter().flat_map(|g| g.locs.iter().map(|l| loc_ref(l))).collect();
-        let text =
-            format!("… +{} more location{}: {}", rest.len(), if rest.len() == 1 { "" } else { "s" }, rest.join(", "));
-        body.extend(wrap(&format!("  {}", text.dimmed()), inner));
+    if !rest.is_empty() {
+        body.extend(wrap(&format!("  {}", more_locations(&rest).dimmed()), inner));
     }
     let related: Vec<&Location> = f.related.iter().collect();
     for g in group(&related, sources).iter().take(MAX_SNIPPETS) {
@@ -568,6 +579,18 @@ mod tests {
         assert_aligned(&out, 80);
         assert_eq!(out.matches("first defined here").count() + out.matches("defined again").count(), 3);
         assert!(out.contains("… +3 more locations: d.css:31, d.css:41, d.css:51"), "{out}");
+    }
+
+    #[test]
+    fn many_locations_are_summarised_in_boxes() {
+        let html = "<p style=\"zz: 1\">x</p>\n".repeat(20);
+        let p = project(&[], &[("m.html", &html)]);
+        let f = run_all(&p);
+        assert_eq!(f[0].locations.len(), 20);
+        let out = render(&f[0], State::default(), &sources(&[("m.html", &html)]), 80);
+        assert_aligned(&out, 80);
+        assert_eq!(out.matches("no matching class").count(), MAX_PER_SNIPPET);
+        assert!(out.contains("+16 more locations") && out.contains("and 8 more"), "{out}");
     }
 
     #[test]

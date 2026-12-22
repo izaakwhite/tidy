@@ -22,7 +22,8 @@ const AFTER_HELP: &str = "\
         exact      inline style identical to an existing .class    (suggested fix)
         partial    inline style contains / closely resembles a .class
   -m, --move[=inline,style-block,important]
-        inline       inline style with no matching class -> move to a stylesheet
+        inline       inline style / sx with no matching class, repeated with the same
+                     declarations -> one shared class (--single-use: single ones too)
         style-block  <style> block in .html/.php/.erb/.hbs/.twig -> move to a stylesheet
         important    stylesheet !important fighting an inline style on the same
                      element (or inline !important vs a class): keep it in one place
@@ -82,6 +83,9 @@ pub struct Cli {
         hide_possible_values = true,
     )]
     pub move_: Option<Vec<String>>,
+
+    #[arg(long = "single-use", help = "Also report move/inline for inline styles and sx used only once (by default only repeated ones)")]
+    pub single_use: bool,
 
     #[arg(
         help = "\"Should use\" checks [subs: exact, partial]",

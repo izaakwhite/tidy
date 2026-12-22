@@ -114,11 +114,12 @@ pub struct Options {
     pub threshold: f64,
     pub min_decls: usize,
     pub tw_prefix: String,
+    pub single_use: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { threshold: 0.75, min_decls: 2, tw_prefix: String::new() }
+        Options { threshold: 0.75, min_decls: 2, tw_prefix: String::new(), single_use: false }
     }
 }
 
@@ -213,6 +214,7 @@ pub fn run(project: &Project, opts: &Options, sel: &Selection) -> Vec<Finding> {
     let want_use = sel.enabled(Use, "exact") || sel.enabled(Use, "partial");
     if want_use || sel.enabled(Move, "inline") {
         let index = use_::ClassIndex::new(&project.rules);
+        let mut unmatched = Vec::new();
         for m in &project.markups {
             for style in &m.styles {
                 if style.dynamic || style.decls.is_empty() {
@@ -226,7 +228,7 @@ pub fn run(project: &Project, opts: &Options, sel: &Selection) -> Vec<Finding> {
                     }
                     use_::Match::None => {
                         if sel.enabled(Move, "inline") {
-                            out.push(move_::inline_finding(m, style));
+                            unmatched.push((m, style));
                         }
                     }
                     partial => {
@@ -237,6 +239,7 @@ pub fn run(project: &Project, opts: &Options, sel: &Selection) -> Vec<Finding> {
                 }
             }
         }
+        out.extend(move_::inline_findings(unmatched, opts.single_use));
     }
     if sel.enabled(Move, "important") {
         out.extend(important::fights(project));
@@ -276,6 +279,10 @@ pub(crate) mod testutil {
 
     pub fn run_all(p: &Project) -> Vec<Finding> {
         run(p, &Options::default(), &Selection::all())
+    }
+
+    pub fn run_single_use(p: &Project) -> Vec<Finding> {
+        run(p, &Options { single_use: true, ..Options::default() }, &Selection::all())
     }
 
     pub fn subs(findings: &[Finding]) -> Vec<String> {

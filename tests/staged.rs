@@ -78,3 +78,16 @@ fn dry_and_unsafe_fixes() {
     assert_eq!(staged(&dir, "i.html"), "<p class=\"center-text\">x</p>\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn staged_reports_a_repeated_style_when_only_one_use_is_staged() {
+    let one = "<p style=\"opacity: 0.5\">x</p>\n";
+    let dir = repo("repeated", &[("a.html", one)]);
+    git(&dir, &["commit", "-qm", "base"]);
+    std::fs::write(dir.join("b.html"), one).unwrap();
+    git(&dir, &["add", "b.html"]);
+    let (code, out) = tidy(&dir, &["--staged", "-n", "-a"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("WARN move/inline a.html:1,b.html:1 |") && out.contains("2 uses in 2 files"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

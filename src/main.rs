@@ -159,6 +159,7 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
         threshold: cli.threshold,
         min_decls: cli.min_decls.max(1),
         tw_prefix: cli.tw_prefix.clone().unwrap_or_default(),
+        single_use: cli.single_use,
     };
     let findings: Vec<Finding> = checks::run(&project, &opts, &Selection::from_cli(cli))
         .into_iter()

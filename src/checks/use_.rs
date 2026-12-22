@@ -339,7 +339,7 @@ mod tests {
 <p style="COLOR: #333 ;  Text-Align : center;">b</p>
 <p style="color: blue">c</p>"#;
         let p = project(&[("g.css", CSS)], &[("i.html", html)]);
-        let f = run_all(&p);
+        let f = run_single_use(&p);
         assert_eq!(subs(&f), vec!["use/exact", "use/exact", "move/inline"], "classes in @media are not candidates");
         let fixes: Vec<_> = f.iter().filter_map(|f| f.fix.as_ref()).collect();
         let (out, ok) = apply_to_str(html, &fixes);
@@ -403,7 +403,7 @@ mod tests {
 <Box sx={{ p: { xs: 1, md: 2 } }}/>\n\
 <Box sx={{ '&:hover': { color: 'red' } }}/>";
         let p = project(&[("g.css", SX_CSS)], &[("c.tsx", tsx)]);
-        let f = run_all(&p);
+        let f = run_single_use(&p);
         assert_eq!(subs(&f), vec!["use/exact", "use/exact", "use/partial", "move/inline"]);
         assert!(f.iter().all(|x| x.fix.is_none()), "sx is report-only");
         assert!(f[0].summary.starts_with("sx {text-align:center;color:#333} equals .center-text"), "{}", f[0].summary);
@@ -425,7 +425,7 @@ mod tests {
     fn sx_nested_selectors_are_noted() {
         let tsx = "<Box sx={{ textAlign: 'right', '&:hover': { color: 'red' } }}/>\n<Box sx={{ zIndex: 3, ':focus': { p: 1 } }}/>";
         let p = project(&[("g.css", SX_CSS)], &[("c.tsx", tsx)]);
-        let f = run_all(&p);
+        let f = run_single_use(&p);
         assert_eq!(subs(&f), vec!["use/exact", "move/inline"]);
         for x in &f {
             assert!(x.summary.contains("nested selectors ignored"), "{}", x.summary);
