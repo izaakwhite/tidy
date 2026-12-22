@@ -62,7 +62,7 @@ has an archive per platform, each with a `.sha256` checksum.
 Linux:
 
 ```sh
-V=v0.3.1
+V=v0.4.0
 T=x86_64-unknown-linux-gnu        # or x86_64-unknown-linux-musl
 curl -fsSLO https://github.com/izaakwhite/tidy/releases/download/$V/tidy-$V-$T.tar.gz
 curl -fsSLO https://github.com/izaakwhite/tidy/releases/download/$V/tidy-$V-$T.tar.gz.sha256
@@ -77,7 +77,7 @@ sudo install tidy-$V-$T/tidy /usr/local/bin/
 macOS:
 
 ```sh
-V=v0.3.1
+V=v0.4.0
 T=aarch64-apple-darwin            # or x86_64-apple-darwin on Intel
 curl -fsSLO https://github.com/izaakwhite/tidy/releases/download/$V/tidy-$V-$T.tar.gz
 tar xzf tidy-$V-$T.tar.gz
@@ -88,13 +88,13 @@ sudo install tidy-$V-$T/tidy /usr/local/bin/
 Windows (PowerShell):
 
 ```powershell
-$V = "v0.3.1"; $T = "x86_64-pc-windows-msvc"
+$V = "v0.4.0"; $T = "x86_64-pc-windows-msvc"
 Invoke-WebRequest "https://github.com/izaakwhite/tidy/releases/download/$V/tidy-$V-$T.zip" -OutFile tidy.zip
 Expand-Archive tidy.zip -DestinationPath "$env:LOCALAPPDATA\tidy" -Force
 # add "$env:LOCALAPPDATA\tidy\tidy-$V-$T" to your PATH
 ```
 
-With the GitHub CLI: `gh release download v0.3.1 -R izaakwhite/tidy -p '*linux-gnu.tar.gz'`.
+With the GitHub CLI: `gh release download v0.4.0 -R izaakwhite/tidy -p '*linux-gnu.tar.gz'`.
 
 ### cargo
 
@@ -490,7 +490,7 @@ pre-commit.com:
 ```yaml
 repos:
   - repo: https://github.com/izaakwhite/tidy
-    rev: v0.3.1
+    rev: v0.4.0
     hooks:
       - id: tidy          # runs `tidy --staged <files>`
 ```
