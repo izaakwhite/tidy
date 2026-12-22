@@ -99,7 +99,7 @@ function Note({ finding, fixed }: { finding: Finding; fixed: boolean }) {
 
 function File({ name, lines, fixed }: { name: string; lines: Line[]; fixed: boolean }) {
   return (
-    <div className="min-w-0">
+    <div className="pop-panel min-w-0 bg-panel text-panel-text">
       <p className="px-4 pt-4 text-panel-dim">{name}</p>
       <div className="overflow-x-auto py-3" tabIndex={0} role="group" aria-label={`${name} with tidy's findings`}>
         <div className="w-max min-w-full">
@@ -126,22 +126,20 @@ function File({ name, lines, fixed }: { name: string; lines: Line[]; fixed: bool
 export function Demo() {
   const [fixed, setFixed] = useState(false);
   return (
-    <div className="bg-panel font-mono text-code text-panel-text">
-      <div className="grid lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
+    <div className="font-mono text-code">
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
         <File name="Card.tsx" lines={card} fixed={fixed} />
-        <div className="border-t border-panel-line lg:border-t-0 lg:border-l">
-          <File name="app.css" lines={stylesheet} fixed={fixed} />
-        </div>
+        <File name="app.css" lines={stylesheet} fixed={fixed} />
       </div>
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-panel-line p-4">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-8">
         <button
           type="button"
           onClick={() => setFixed(!fixed)}
-          className="min-h-11 cursor-pointer bg-pink px-5 font-bold text-ink hover:bg-panel-text"
+          className="min-h-11 cursor-pointer border-2 border-ink bg-pink px-5 font-bold text-ink transition-colors duration-200 hover:bg-ink hover:text-pink dark:hover:border-pink"
         >
           {fixed ? "Undo" : "Run tidy"}
         </button>
-        <p aria-live="polite">
+        <p aria-live="polite" className="text-text">
           {fixed ? "2 fixed. 2 left, because those need your decision." : "4 errors in 2 files. 2 are safe to fix automatically."}
         </p>
       </div>

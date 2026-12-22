@@ -3,19 +3,19 @@ import type { Page } from "./App";
 
 export const REPO = "https://github.com/izaakwhite/tidy";
 
-const link = "underline-offset-4 hover:underline";
+const link = "wipe-underline";
 
 export function Header({ page }: { page: Page }) {
   const current = (target: Page) => (target === page ? "page" : undefined);
   return (
     <header className="bg-pink text-ink">
       <div className="shell flex items-baseline justify-between py-5">
-        <a href="/tidy/" aria-current={current("home")} className="font-mono text-lead font-bold">
+        <a href="/tidy/" aria-current={current("home")} className="border-b-3 border-current font-mono text-lead leading-tight font-bold">
           tidy
         </a>
         <nav className="flex gap-6 font-medium">
           <a href="/tidy/#install" className={link}>Install</a>
-          <a href="/tidy/changes/" aria-current={current("changes")} className={`${link} aria-[current]:underline`}>
+          <a href="/tidy/changes/" aria-current={current("changes")} className={link}>
             Changes
           </a>
           <a href={REPO} className={link}>GitHub</a>

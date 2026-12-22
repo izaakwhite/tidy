@@ -93,7 +93,7 @@ export function Home() {
             You already{" "}
             <span className="relative inline-block">
               wrote
-              <span aria-hidden className="absolute inset-x-0 top-[3.45em] flex justify-between font-mono text-[0.3em] leading-none font-bold tracking-normal">
+              <span aria-hidden className="absolute inset-x-0 top-[3.45em] flex justify-between font-mono text-[0.3em] leading-none font-bold tracking-normal text-caret">
                 {Array.from({ length: 14 }, (_, i) => <span key={i}>^</span>)}
               </span>
             </span>{" "}

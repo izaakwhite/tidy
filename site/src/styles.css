@@ -18,6 +18,8 @@
   --color-*: initial;
   --color-pink: #ff79c6;
   --color-ink: #17121a;
+  --color-caret: #a3001f;
+  --color-lift: light-dark(#17121a, #8a2f68);
   --color-panel: #17121a;
   --color-panel-text: #f3edf4;
   --color-panel-dim: #a698ab;
@@ -74,6 +76,40 @@
   ::selection {
     background: var(--color-pink);
     color: var(--color-ink);
+  }
+}
+
+@utility wipe-underline {
+  padding-bottom: 0.2em;
+  background: linear-gradient(currentColor, currentColor) no-repeat 0 100% / 0 2px;
+  transition: background-size 220ms ease-out;
+
+  &:hover,
+  &:focus-visible,
+  &[aria-current="page"] {
+    background-size: 100% 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+@utility pop-panel {
+  border: 2px solid var(--color-panel-text);
+  box-shadow: 6px 6px 0 var(--color-lift);
+  transition:
+    transform 180ms ease-out,
+    box-shadow 180ms ease-out;
+
+  &:hover,
+  &:focus-within {
+    transform: translate(-6px, -6px);
+    box-shadow: 14px 14px 0 var(--color-lift);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
   }
 }
 

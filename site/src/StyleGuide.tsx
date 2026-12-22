@@ -6,7 +6,9 @@ const colors = [
   { name: "pink", swatch: "bg-pink", use: "Headers and the one main button. Text on it is always ink." },
   { name: "ink", swatch: "bg-ink", use: "Text on pink, and the code panels." },
   { name: "page", swatch: "bg-page", use: "Behind everything else. Switches with dark mode." },
-  { name: "line", swatch: "bg-line", use: "Rules between rows. The only borders." },
+  { name: "line", swatch: "bg-line", use: "Rules between rows." },
+  { name: "caret", swatch: "bg-caret", use: "The carets in the headline, on pink only." },
+  { name: "lift", swatch: "bg-lift", use: "The solid shadow under the demo panels." },
   { name: "duplicate", swatch: "bg-duplicate", use: "Duplicate findings." },
   { name: "use", swatch: "bg-use", use: "Should-use findings." },
   { name: "move", swatch: "bg-move", use: "Should-move findings." },
@@ -21,10 +23,10 @@ const type = [
 ];
 
 const rules = [
-  "Corners are square. No shadows, gradients or icons.",
+  "Corners are square. No gradients or icons.",
   "Carets point at the thing being talked about, as they do in tidy's own output. Use them once per page outside code.",
   "Color carries meaning. Red, pink and blue-green name a kind of finding and are not used as decoration.",
-  "Rows and rules, not cards.",
+  "Rows and rules, not cards. The two demo panels are the exception: they have a border and a solid shadow, and lift when you point at them.",
   "Examples are real tidy output.",
   "Say what tidy does in plain words. No slogans, no superlatives, no numbers we can't reproduce.",
 ];
