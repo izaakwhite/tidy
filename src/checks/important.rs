@@ -299,7 +299,7 @@ pub fn fights(project: &Project) -> Vec<Finding> {
                 continue;
             }
             if let Some(ec) = &style.element_classes {
-                let tag_name = markup::tag_name(&m.src, ec.tag);
+                let tag_name = markup::tag_name(&m.code, ec.tag);
                 let mut done: HashSet<(&Path, (usize, usize))> = HashSet::new();
                 for rd in decls.iter().filter(|rd| rd.rule.applies_to(&m.path) && rd.target.matches(&ec.tokens, tag_name)) {
                     let Some(inline) = style.decls.iter().rev().find(|d| d.prop == rd.decl.prop) else { continue };
@@ -314,12 +314,12 @@ pub fn fights(project: &Project) -> Vec<Finding> {
                     }
                 }
             } else {
-                let tokens = expression_classes(&m.src, style.span.0);
+                let tokens = expression_classes(&m.code, style.span.0);
                 if tokens.is_empty() {
                     continue;
                 }
-                let tag_name = markup::enclosing_tag(&m.src, style.span.0)
-                    .map(|t| t.name(&m.src).to_string())
+                let tag_name = markup::enclosing_tag(&m.code, style.span.0)
+                    .map(|t| t.name(&m.code).to_string())
                     .unwrap_or_default();
                 for rd in decls
                     .iter()

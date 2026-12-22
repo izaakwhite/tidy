@@ -184,6 +184,10 @@ by a color with alpha (`rgba()`, `hsla()`, slash alpha, 4 or 8 digit hex), and
 a value followed by the same value with alt text (`content: "#"; content: "#" / ""`).
 The reverse order is still reported.
 
+Commented-out markup is ignored: `<!-- -->`, `{{-- --}}` and `{{!-- --}}` (Blade,
+Handlebars), `<%# %>` (ERB), `{# #}` (Twig) and `{/* */}` (JSX, Astro, Svelte).
+`//` comments are not handled.
+
 Scoped styles are compared only within their own file: CSS modules
 (`*.module.css`), Vue `<style scoped>` / `<style module>`, and Svelte and Astro
 `<style>` blocks.

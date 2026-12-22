@@ -102,11 +102,11 @@ impl<'a> ClassIndex<'a> {
 }
 
 pub fn element_class<'m>(m: &'m Markup, style: &InlineStyle) -> Option<&'m ClassAttr> {
-    let tag_start = m.src[..style.span.0].rfind('<')?;
-    let tag_end = m.src[style.span.1..]
+    let tag_start = m.code[..style.span.0].rfind('<')?;
+    let tag_end = m.code[style.span.1..]
         .find('<')
         .map(|p| p + style.span.1)
-        .unwrap_or(m.src.len());
+        .unwrap_or(m.code.len());
     m.classes
         .iter()
         .find(|c| c.value_span.0 > tag_start && c.value_span.0 < tag_end)

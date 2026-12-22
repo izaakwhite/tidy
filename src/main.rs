@@ -1,6 +1,7 @@
 mod checks;
 mod class_value;
 mod cli;
+mod comments;
 mod css;
 mod diag;
 mod fix;
