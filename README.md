@@ -121,6 +121,7 @@ Without `-n`, `tidy` reports and applies safe fixes.
 | `-k <N>` | `--min-decls` | Minimum declarations for duplicate blocks / partial matches (default `2`) |
 | | `--sx-spacing <PX>` | MUI theme spacing unit for `sx` numbers (default `8`: `p: 2` is `16px`) |
 | `-e <GLOB>` | `--exclude` | Skip paths (gitignore syntax, repeatable) |
+| | `--include-generated` | Also scan minified files, see [Generated files](#generated-files) |
 | | `--tw-prefix <P>` | Tailwind class prefix for `duplicate/conflict` (`tw-`, or `tw:` for v4) |
 | `-s` | `--staged` | Pre-commit mode: report findings in staged files, fix and re-stage them |
 | `-U` | `--unsafe-fixes` | Also apply suggested fixes (`use/exact`), see [Fix safety](#fix-safety) |
@@ -149,6 +150,20 @@ tidy -nq                     # report only, silent when clean
 
 `.gitignore` is respected, and `node_modules`, `dist`, `build`, `target` and
 `.git` are always skipped.
+
+### Generated files
+
+Minified files are neither indexed nor reported, even when staged or named on
+the command line. A file counts as minified when:
+
+- its name contains `.min.`, or
+- it is a stylesheet or plain script (`.css .scss .less .pcss .styl .js .mjs
+  .cjs`) of at least 1 KB whose lines average more than 250 bytes, not counting
+  quoted strings and `url(...)`, so data URIs and SVG paths do not matter.
+
+Markup, templates, components and TypeScript are only skipped by name. When
+anything is skipped the summary says how many (`skipped=N` with `-a`).
+`--include-generated` scans everything.
 
 ## What it flags
 

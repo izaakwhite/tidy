@@ -4,6 +4,7 @@ mod cli;
 mod css;
 mod diag;
 mod fix;
+mod generated;
 mod git;
 mod markup;
 mod report;
@@ -130,7 +131,13 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
 
     let t = Instant::now();
     let mut project = Project::default();
+    let skip_generated = !cli.include_generated;
+    let mut skipped = 0;
     for (path, kind) in &files {
+        if skip_generated && generated::has_minified_name(path) {
+            skipped += 1;
+            continue;
+        }
         let src = match std::fs::read_to_string(path) {
             Ok(s) => s,
             Err(e) => {
@@ -138,6 +145,10 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
                 continue;
             }
         };
+        if skip_generated && generated::has_minified_content(path, &src) {
+            skipped += 1;
+            continue;
+        }
         match *kind {
             Kind::Style(syntax) => {
                 project.rules.extend(css::parse(&src, path, 1, syntax));
@@ -232,7 +243,8 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
     let t_fix = t.elapsed();
 
     let info = RunInfo {
-        files: files.len(),
+        files: files.len() - skipped,
+        skipped,
         dry: cli.dry,
         unsafe_fixes: cli.unsafe_fixes,
         restaged: restaged_files,
