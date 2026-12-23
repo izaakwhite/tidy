@@ -9,11 +9,11 @@ export function Header({ page }: { page: Page }) {
   const current = (target: Page) => (target === page ? "page" : undefined);
   return (
     <header className="bg-pink text-ink">
-      <div className="shell flex items-baseline justify-between py-5">
-        <a href="/tidy/" aria-current={current("home")} className="relative pb-[3px] font-mono text-lead leading-tight font-bold after:absolute after:-right-[1ch] after:bottom-0 after:left-0 after:h-[3px] after:bg-current">
+      <div className="shell flex items-baseline justify-between gap-4 py-5">
+        <a href="/tidy/" aria-current={current("home")} className="pop-link font-mono text-lead leading-tight font-bold">
           tidy
         </a>
-        <nav className="flex gap-6 font-medium">
+        <nav className="flex gap-4 font-medium sm:gap-6">
           <a href="/tidy/#install" className={link}>Install</a>
           <a href="/tidy/changes/" aria-current={current("changes")} className={link}>
             Changes

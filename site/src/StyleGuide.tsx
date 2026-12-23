@@ -28,6 +28,7 @@ const rules = [
   "Color carries meaning. Red, pink and blue-green name a kind of finding and are not used as decoration.",
   "Code in the demo panels uses VS Code's dark theme colors, and nothing else does.",
   "Rows and rules, not cards. The two demo panels are the exception: they have a border and a solid shadow, and lift when you point at them.",
+  "The tidy link in the header has a border and a solid shadow, and lifts when you point at it.",
   "Examples are real tidy output.",
   "Say what tidy does in plain words. No slogans, no superlatives, no numbers we can't reproduce.",
 ];
