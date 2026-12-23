@@ -23,7 +23,7 @@ const type = [
 ];
 
 const rules = [
-  "Corners are square. No gradients or icons.",
+  "Corners are square. No gradients. The only icon is the sun and moon switch in the header.",
   "Carets point at the thing being talked about, as they do in tidy's own output. Use them only in code and output.",
   "Color carries meaning. Red, pink and blue-green name a kind of finding and are not used as decoration.",
   "Code in the demo panels uses VS Code's dark theme colors, and nothing else does.",

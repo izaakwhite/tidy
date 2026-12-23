@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Page } from "./App";
+import { ThemeToggle } from "./ThemeToggle";
 
 export const REPO = "https://github.com/izaakwhite/tidy";
 
@@ -9,11 +10,11 @@ export function Header({ page }: { page: Page }) {
   const current = (target: Page) => (target === page ? "page" : undefined);
   return (
     <header className="bg-pink text-ink">
-      <div className="shell flex flex-col items-start justify-between gap-4 py-5 sm:flex-row sm:items-baseline">
+      <div className="shell flex flex-wrap items-center justify-between gap-4 py-5 sm:gap-6">
         <a href="/tidy/" aria-current={current("home")} className="pop-link font-mono text-lead leading-tight font-bold">
           tidy
         </a>
-        <nav className="flex gap-4 font-medium max-[359px]:text-code sm:gap-6">
+        <nav className="order-last flex w-full gap-4 font-medium max-[359px]:text-code sm:order-none sm:ml-auto sm:w-auto sm:gap-6">
           <a href="/tidy/#install" className={link}>Install</a>
           <a href="/tidy/changes/" aria-current={current("changes")} className={link}>
             Changes
@@ -21,6 +22,7 @@ export function Header({ page }: { page: Page }) {
           <a href="/tidy/style/" aria-current={current("style")} className={link}>Style guide</a>
           <a href={REPO} className={link}>GitHub</a>
         </nav>
+        <ThemeToggle className="-my-2 -mr-2.5" />
       </div>
     </header>
   );
