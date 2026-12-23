@@ -9,15 +9,16 @@ export function Header({ page }: { page: Page }) {
   const current = (target: Page) => (target === page ? "page" : undefined);
   return (
     <header className="bg-pink text-ink">
-      <div className="shell flex items-baseline justify-between gap-4 py-5">
+      <div className="shell flex flex-col items-start justify-between gap-4 py-5 sm:flex-row sm:items-baseline">
         <a href="/tidy/" aria-current={current("home")} className="pop-link font-mono text-lead leading-tight font-bold">
           tidy
         </a>
-        <nav className="flex gap-4 font-medium sm:gap-6">
+        <nav className="flex gap-4 font-medium max-[359px]:text-code sm:gap-6">
           <a href="/tidy/#install" className={link}>Install</a>
           <a href="/tidy/changes/" aria-current={current("changes")} className={link}>
             Changes
           </a>
+          <a href="/tidy/style/" aria-current={current("style")} className={link}>Style guide</a>
           <a href={REPO} className={link}>GitHub</a>
         </nav>
       </div>

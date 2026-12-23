@@ -45,8 +45,8 @@ export function StyleGuide() {
       <Section title="Color">
         <ul className="border-t border-line">
           {colors.map(({ name, swatch, use }) => (
-            <li key={name} className="grid grid-cols-[4rem_7rem_minmax(0,1fr)] items-center gap-4 border-b border-line py-3">
-              <span className={`h-12 border border-line ${swatch}`} />
+            <li key={name} className="grid grid-cols-[4rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1 border-b border-line py-3 sm:grid-cols-[4rem_7rem_minmax(0,1fr)]">
+              <span className={`row-span-2 h-12 border border-line sm:row-span-1 ${swatch}`} />
               <code className="font-mono text-code">{name}</code>
               <span>{use}</span>
             </li>
